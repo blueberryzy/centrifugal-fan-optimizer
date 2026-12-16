@@ -16,8 +16,12 @@
 
 - **叶型参数化**：支持五种型线——单圆弧、对数螺旋、三次贝塞尔、**C 型（前弯）**、
   **S 型（反曲）**；支持 **3D 展向扭转（twist）**；输出中弧线与吸/压力面坐标。
-- **CAD 导出**：生成 3D 叶面网格并导出 **STEP**（AP214 曲面壳 `.stp`）与
-  **STL**（封闭三角网格 `.stl`，单位 mm），可直接导入 SolidWorks / Fusion / FreeCAD 等。
+- **CAD 导出**：生成 3D 叶面网格并导出 **STEP**（AP214 曲面壳 `.stp`）、
+  **STL**（封闭三角网格 `.stl`）与 **CSV**（参数 + 点云，Excel 友好），单位 mm。
+- **蜗壳/集流器建模**：对数螺旋蜗壳（舌部/扩张角/面积比）与进风口钟形口几何、SVG 草图。
+- **两种优化方法**：NSGA-II 多目标遗传算法 + **强化学习（策略梯度 REINFORCE）** 优化器。
+- **真实 CFD 接口**：一键生成 **OpenFOAM** 案例（blockMesh + snappyHexMesh + simpleFoam + 边界条件）
+  与 **ANSYS CFX** 导入指南，把叶型接入高保真仿真。
 - **气动性能**：一维 Euler 方程 + 滑移系数（Wiesner/Stodola）+ 经验损失模型，
   计算全压/静压/轴功率/效率/比转速与 Q-Δp、Q-η、Q-P 特性曲线。
 - **噪音预测**：经验声学关联 + 叶片通过频率（BPF）音调修正，输出声功率级
@@ -71,6 +75,7 @@ python cli.py --mode design --curve c --beta1 35 --beta2 135 --twist 12 \
 ```
 
 `--curve` 可选 `arc / log_spiral / bezier / c / s`；`--twist` 为展向扭转角(°)。
+其它导出参数：`--export-csv <file>`、`--export-openfoam <dir>`。
 用浏览器打开生成的 HTML 即可查看叶型、性能曲线、Pareto 前沿与最优方案。
 
 ### 2) Streamlit Web 界面
