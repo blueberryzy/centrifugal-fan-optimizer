@@ -544,16 +544,16 @@ def export_blade_surfaces(params: dict, kind: str = "step",
         raise ValueError("；".join(errs))
 
     from fan.geometry import build_blade_3d
-    from fan.step_export import export_step, export_stl, export_csv
+    from fan.step_export import export_fan_step, export_fan_stl, export_csv
 
     b3d = build_blade_3d(fan, n_span=n_span, n_points=n_points)
     ext = {"step": "stp", "stl": "stl", "csv": "csv"}.get(kind, "stp")
     path = os.path.join(os.getcwd(), f"_ui_export.{ext}")
     try:
         if kind == "step":
-            export_step(fan, b3d, path)
+            export_fan_step(fan, path, n_span=n_span, n_points=n_points)
         elif kind == "stl":
-            export_stl(fan, b3d, path, binary=True)
+            export_fan_stl(fan, path, n_span=n_span, n_points=n_points, binary=True)
         else:
             export_csv(fan, path, n_span=n_span, n_points=n_points)
         with open(path, "rb") as f:

@@ -424,6 +424,24 @@ def build_blade_3d(fan: FanSpec, n_span: int = 5, n_points: int = 81) -> Blade3D
     return Blade3D(spans=spans, camber=camber, pressure=pressure, suction=suction)
 
 
+def build_impeller_3d(fan: FanSpec, n_span: int = 5, n_points: int = 81) -> list[Blade3D]:
+    """生成全部 Z 片叶片的 3D 网格（绕 z 轴均匀旋转 2π/Z）。"""
+    z = int(fan.blade_count)
+    base = build_blade_3d(fan, n_span, n_points)
+    blades: list[Blade3D] = []
+    for k in range(z):
+        ang = 2.0 * math.pi * k / z
+        c, s = math.cos(ang), math.sin(ang)
+        rot3 = np.array([[c, -s, 0.0], [s, c, 0.0], [0.0, 0.0, 1.0]])
+        blades.append(Blade3D(
+            spans=base.spans.copy(),
+            camber=base.camber @ rot3.T,
+            pressure=base.pressure @ rot3.T,
+            suction=base.suction @ rot3.T,
+        ))
+    return blades
+
+
 def build_impeller(fan: FanSpec, n_points: int = 161) -> list[BladeCurve]:
     """生成全部 Z 片叶片，每片绕中心均匀旋转 2π/Z。"""
     z = int(fan.blade_count)

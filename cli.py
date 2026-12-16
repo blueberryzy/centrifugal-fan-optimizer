@@ -250,16 +250,14 @@ def run_design(args) -> int:
     if args.export_step or args.export_stl or args.export_csv or args.export_openfoam:
         try:
             if args.export_step or args.export_stl:
-                from fan.geometry import build_blade_3d
-                from fan.step_export import export_step, export_stl
-                b3d = build_blade_3d(fan, n_span=9, n_points=101)
+                from fan.step_export import export_fan_step, export_fan_stl
                 if args.export_step:
                     p_step = resolve_report(args.export_step)
-                    export_step(fan, b3d, p_step)
+                    export_fan_step(fan, p_step, n_span=9, n_points=101)
                     exported["step"] = p_step
                 if args.export_stl:
                     p_stl = resolve_report(args.export_stl)
-                    export_stl(fan, b3d, p_stl)
+                    export_fan_stl(fan, p_stl, n_span=9, n_points=101)
                     exported["stl"] = p_stl
             if args.export_csv:
                 from fan.step_export import export_csv

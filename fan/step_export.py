@@ -59,6 +59,22 @@ def face_grids(blade3d: Blade3D) -> List[Tuple[str, np.ndarray]]:
     ]
 
 
+def _as_blade_list(blades) -> List[Blade3D]:
+    """兼容单叶片或叶片列表。"""
+    if isinstance(blades, Blade3D):
+        return [blades]
+    return list(blades)
+
+
+def face_grids_multi(blades) -> List[Tuple[str, np.ndarray]]:
+    """多叶片（叶轮）的全部 6 组曲面网格（每组名加叶片序号）。"""
+    out: List[Tuple[str, np.ndarray]] = []
+    for k, b in enumerate(blades):
+        for name, g in face_grids(b):
+            out.append((f"{name}_{k}", g))
+    return out
+
+
 # ---------------------------------------------------------------------------
 # STL
 # ---------------------------------------------------------------------------
@@ -108,19 +124,22 @@ def _orient_closed_mesh(verts, faces):
         return [(a, b), (b, c), (c, a)]
 
     visited = [False] * nF
-    visited[0] = True
-    stack = [0]
-    while stack:
-        fi = stack.pop()
-        for x, y in dedges(fi):
-            key = (min(x, y), max(x, y))
-            for fj, fx, fy in edge_faces[key]:
-                if fj == fi or visited[fj]:
-                    continue
-                if (fx, fy) == (x, y):          # 同向 -> 翻转邻面
-                    F[fj] = F[fj][[0, 2, 1]]
-                visited[fj] = True
-                stack.append(fj)
+    for seed in range(nF):
+        if visited[seed]:
+            continue
+        visited[seed] = True
+        stack = [seed]
+        while stack:
+            fi = stack.pop()
+            for x, y in dedges(fi):
+                key = (min(x, y), max(x, y))
+                for fj, fx, fy in edge_faces[key]:
+                    if fj == fi or visited[fj]:
+                        continue
+                    if (fx, fy) == (x, y):          # 同向 -> 翻转邻面
+                        F[fj] = F[fj][[0, 2, 1]]
+                    visited[fj] = True
+                    stack.append(fj)
 
     connected = bool(np.all(visited))
     v0, v1, v2 = verts[F[:, 0]], verts[F[:, 1]], verts[F[:, 2]]
@@ -131,9 +150,10 @@ def _orient_closed_mesh(verts, faces):
     return F, watertight, connected, vol
 
 
-def build_mesh(blade3d: Blade3D) -> Tuple[np.ndarray, np.ndarray]:
-    """构建封闭、定向的三角网格。返回 (vertices (V,3) 米, faces (F,3))。"""
-    verts, faces = _dedupe(_triangulate_grids(face_grids(blade3d)))
+def build_mesh(blades) -> Tuple[np.ndarray, np.ndarray]:
+    """构建封闭、定向的三角网格（支持单叶片或叶片列表）。返回 (vertices (V,3) 米, faces (F,3))。"""
+    lst = _as_blade_list(blades)
+    verts, faces = _dedupe(_triangulate_grids(face_grids_multi(lst)))
     faces, watertight, connected, _vol = _orient_closed_mesh(verts, faces)
     if not (watertight and connected):
         raise ValueError(
@@ -143,11 +163,11 @@ def build_mesh(blade3d: Blade3D) -> Tuple[np.ndarray, np.ndarray]:
     return verts, faces
 
 
-def export_stl(fan: FanSpec, blade3d: Blade3D, filename: str,
+def export_stl(fan: FanSpec, blades, filename: str,
                binary: bool = False) -> str:
-    """导出 STL（单位毫米）。binary=False 输出 ASCII STL（更易检查）。"""
+    """导出 STL（单位毫米）。blades 为 Blade3D 或叶片列表（整叶轮）。binary=False 输出 ASCII STL。"""
     _ensure_dir(filename)
-    verts, faces = build_mesh(blade3d)
+    verts, faces = build_mesh(blades)
     verts_mm = verts * _MM
 
     if binary:
@@ -290,10 +310,11 @@ def _step_context(w: _StepWriter) -> int:
     return ctx
 
 
-def export_step(fan: FanSpec, blade3d: Blade3D, filename: str) -> str:
-    """导出 STEP（AP214 OPEN_SHELL，单位毫米）。"""
+def export_step(fan: FanSpec, blades, filename: str) -> str:
+    """导出 STEP（AP214 OPEN_SHELL，单位毫米）。blades 为 Blade3D 或叶片列表（整叶轮）。"""
     _ensure_dir(filename)
-    grids = face_grids(blade3d)
+    blades = _as_blade_list(blades)
+    grids = face_grids_multi(blades)
 
     w = _StepWriter()
 
@@ -390,16 +411,16 @@ def export_step(fan: FanSpec, blade3d: Blade3D, filename: str) -> str:
 # ---------------------------------------------------------------------------
 def export_fan_step(fan: FanSpec, filename: str, n_span: int = 5,
                     n_points: int = 81) -> str:
-    from .geometry import build_blade_3d
-    b3d = build_blade_3d(fan, n_span=n_span, n_points=n_points)
-    return export_step(fan, b3d, filename)
+    from .geometry import build_impeller_3d
+    blades = build_impeller_3d(fan, n_span=n_span, n_points=n_points)
+    return export_step(fan, blades, filename)
 
 
 def export_fan_stl(fan: FanSpec, filename: str, n_span: int = 5,
                    n_points: int = 81, binary: bool = False) -> str:
-    from .geometry import build_blade_3d
-    b3d = build_blade_3d(fan, n_span=n_span, n_points=n_points)
-    return export_stl(fan, b3d, filename, binary=binary)
+    from .geometry import build_impeller_3d
+    blades = build_impeller_3d(fan, n_span=n_span, n_points=n_points)
+    return export_stl(fan, blades, filename, binary=binary)
 
 
 # ---------------------------------------------------------------------------

@@ -479,6 +479,30 @@
     return { spans: spans, camber: camber, pressure: pressure, suction: suction };
   }
 
+  function buildImpeller3D(fan, nSpan, nPoints) {
+    var Z = Math.max(1, Math.floor(+fan.blade_count || 0));
+    var base = buildBlade3D(fan, nSpan, nPoints);
+    var blades = [];
+    function rotGrid3(g, ang) {
+      var c = Math.cos(ang), s = Math.sin(ang);
+      return g.map(function (row) {
+        return row.map(function (p) {
+          return [p[0] * c - p[1] * s, p[0] * s + p[1] * c, p[2]];
+        });
+      });
+    }
+    for (var k = 0; k < Z; k++) {
+      var ang = 2 * Math.PI * k / Z;
+      blades.push({
+        spans: base.spans.slice(),
+        camber: rotGrid3(base.camber, ang),
+        pressure: rotGrid3(base.pressure, ang),
+        suction: rotGrid3(base.suction, ang),
+      });
+    }
+    return blades;
+  }
+
   function _rotatePts(pts, ang) {
     var c = Math.cos(ang), s = Math.sin(ang);
     return pts.map(function (p) { return [p[0] * c - p[1] * s, p[0] * s + p[1] * c]; });
@@ -567,6 +591,19 @@
     ];
   }
 
+  function _asBladeList(blades) {
+    return Array.isArray(blades) ? blades : [blades];
+  }
+
+  function faceGridsMulti(blades) {
+    var out = [];
+    for (var k = 0; k < blades.length; k++) {
+      var gs = faceGrids(blades[k]);
+      for (var i = 0; i < gs.length; i++) out.push([gs[i][0] + "_" + k, gs[i][1]]);
+    }
+    return out;
+  }
+
   function _triangulateGrids(grids) {
     var tris = [];
     for (var g = 0; g < grids.length; g++) {
@@ -623,22 +660,25 @@
       return [[a2, b2], [b2, c2], [c2, a2]];
     }
     var visited = new Array(nF).fill(false);
-    visited[0] = true;
-    var stack = [0];
-    while (stack.length) {
-      var fi2 = stack.pop();
-      var es2 = dedges(fi2);
-      for (var e2 = 0; e2 < 3; e2++) {
-        var k2 = ekey(es2[e2][0], es2[e2][1]);
-        var list = edgeFaces[k2];
-        for (var m = 0; m < list.length; m++) {
-          var fj = list[m][0], fx = list[m][1], fy = list[m][2];
-          if (fj === fi2 || visited[fj]) continue;
-          if (fx === es2[e2][0] && fy === es2[e2][1]) {
-            F[fj] = [F[fj][0], F[fj][2], F[fj][1]];
+    for (var seed = 0; seed < nF; seed++) {
+      if (visited[seed]) continue;
+      visited[seed] = true;
+      var stack = [seed];
+      while (stack.length) {
+        var fi2 = stack.pop();
+        var es2 = dedges(fi2);
+        for (var e2 = 0; e2 < 3; e2++) {
+          var k2 = ekey(es2[e2][0], es2[e2][1]);
+          var list = edgeFaces[k2];
+          for (var m = 0; m < list.length; m++) {
+            var fj = list[m][0], fx = list[m][1], fy = list[m][2];
+            if (fj === fi2 || visited[fj]) continue;
+            if (fx === es2[e2][0] && fy === es2[e2][1]) {
+              F[fj] = [F[fj][0], F[fj][2], F[fj][1]];
+            }
+            visited[fj] = true;
+            stack.push(fj);
           }
-          visited[fj] = true;
-          stack.push(fj);
         }
       }
     }
@@ -656,8 +696,9 @@
     return { faces: F, watertight: watertight, connected: connected, volume: vol };
   }
 
-  function buildMesh(blade3d) {
-    var dd = _dedupe(_triangulateGrids(faceGrids(blade3d)));
+  function buildMesh(blades) {
+    var lst = _asBladeList(blades);
+    var dd = _dedupe(_triangulateGrids(faceGridsMulti(lst)));
     var res = _orientClosedMesh(dd.verts, dd.faces);
     if (!(res.watertight && res.connected)) {
       throw new Error("叶面网格未闭合：watertight=" + res.watertight + ", connected=" + res.connected);
@@ -665,9 +706,9 @@
     return { verts: dd.verts, faces: res.faces };
   }
 
-  function generateSTL(fan, blade3d, ascii) {
+  function generateSTL(fan, blades, ascii) {
     ascii = ascii == null ? true : ascii;  // 前端仅输出 ASCII 文本 STL
-    var mesh = buildMesh(blade3d);
+    var mesh = buildMesh(blades);
     var verts = mesh.verts, faces = mesh.faces;
     var vmm = verts.map(function (p) { return [p[0] * _MM, p[1] * _MM, p[2] * _MM]; });
     var lines = ["solid fan_blade"];
@@ -785,8 +826,9 @@
     return w.emit("(GEOMETRIC_REPRESENTATION_CONTEXT(3) GLOBAL_UNCERTAINTY_ASSIGNED_CONTEXT((#" + gunc + ")) GLOBAL_UNIT_ASSIGNED_CONTEXT((#" + u + ",#" + a + ",#" + s + ")) REPRESENTATION_CONTEXT('Context 1','3D'))");
   }
 
-  function generateStep(fan, blade3d) {
-    var grids = faceGrids(blade3d);
+  function generateStep(fan, blades) {
+    var lst = _asBladeList(blades);
+    var grids = faceGridsMulti(lst);
     var w = new _StepWriter();
     var ctxId = _stepContext(w);
 
@@ -2091,10 +2133,10 @@
     DEFAULT_VARIABLES: DEFAULT_VARIABLES, DEFAULT_OBJECTIVES: DEFAULT_OBJECTIVES, DEFAULT_CONSTRAINTS: DEFAULT_CONSTRAINTS,
     objectiveSens: objectiveSens, constraintViolation: constraintViolation,
     // 几何
-    buildBlade: buildBlade, buildImpeller: buildImpeller, buildBlade3D: buildBlade3D,
+    buildBlade: buildBlade, buildImpeller: buildImpeller, buildBlade3D: buildBlade3D, buildImpeller3D: buildImpeller3D,
     chordLength: chordLength, solidity: solidity, bladeAngleDistribution: bladeAngleDistribution,
     // STEP / STL
-    faceGrids: faceGrids, buildMesh: buildMesh,
+    faceGrids: faceGrids, faceGridsMulti: faceGridsMulti, buildMesh: buildMesh,
     generateStep: generateStep, generateSTL: generateSTL, validateStep: validateStep,
     generateCSV: generateCSV,
     // 气动
