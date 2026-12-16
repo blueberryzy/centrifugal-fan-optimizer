@@ -136,6 +136,11 @@ def _render_sidebar() -> dict:
             options=list(views.OBJECTIVE_OPTIONS.keys()),
             default=["风量最大化", "效率最大化"],
         )
+        method = st.selectbox(
+            "优化方法",
+            options=["nsga2", "rl"],
+            format_func=lambda m: "NSGA-II 遗传算法" if m == "nsga2" else "强化学习 (REINFORCE)",
+        )
         st.caption(f"最低静压约束 = 设计静压 {dp_pa:.1f} Pa（优化方案静压须 ≥ 此值）")
         use_noise = st.checkbox("启用噪音预算约束", value=True)
         noise_budget = None
@@ -177,6 +182,7 @@ def _render_sidebar() -> dict:
         "generations": int(generations),
         "use_rbf": use_rbf,
         "seed": int(seed),
+        "method": method,
     }
 
 
@@ -224,6 +230,21 @@ def _tab_blade(params: dict):
         if csv_data is not None:
             st.download_button("⬇ 下载 CSV (.csv)", data=csv_data,
                                file_name="fan_blade.csv", mime="text/csv")
+
+    st.subheader("蜗壳与集流器")
+    try:
+        from fan import viz
+        st.markdown(viz.volute_svg(design["fan"]), unsafe_allow_html=True)
+    except Exception as e:
+        st.warning(f"蜗壳草图不可用：{e}")
+
+    st.subheader("OpenFOAM 案例导出")
+    try:
+        of_zip = views.export_openfoam_zip(params)
+        st.download_button("⬇ 下载 OpenFOAM 案例 (.zip)", data=of_zip,
+                           file_name="openfoam_case.zip", mime="application/zip")
+    except Exception as e:
+        st.error(f"OpenFOAM 案例生成失败：{e}")
 
 
 # ---------------------------------------------------------------------------
@@ -386,7 +407,8 @@ def _tab_optimize(params: dict):
 
         try:
             with st.spinner("优化运行中…"):
-                result = views.run_optimize(params, progress_cb=progress_cb)
+                result = views.run_optimize(params, progress_cb=progress_cb,
+                                     method=params.get("method", "nsga2"))
             st.session_state["opt_result"] = result
             st.session_state["opt_params"] = params
         except ValueError as e:

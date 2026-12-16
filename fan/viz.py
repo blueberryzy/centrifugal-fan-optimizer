@@ -146,6 +146,22 @@ def _legend_item(x: float, y: float, color: str, label: str, shape: str = "line"
             + f'<text x="{x + 26}" y="{y}" fill="{_MUTED}" font-size="12">{_esc(label)}</text>')
 
 
+def _legend_block(items, start_x=34.0, start_y=560.0, col_step=106.0, row_step=22.0):
+    """底部横排图例：按 x 阈值自动换行，避免与叶轮/蜗壳图重叠。
+
+    items: [(color, label, shape), ...]
+    """
+    parts: List[str] = []
+    x, y = start_x, start_y
+    for color, label, shape in items:
+        parts.append(_legend_item(x, y, color, label, shape))
+        x += col_step
+        if x > 470.0:
+            x = start_x
+            y += row_step
+    return parts
+
+
 # ---------------------------------------------------------------------------
 # 叶片数据获取（优先 fan.geometry.build_impeller，缺失时本地兜底）
 # ---------------------------------------------------------------------------
@@ -363,13 +379,14 @@ def blade_svg(fan: FanSpec, blade: Optional[BladeCurve] = None,
         if bm is not None:
             parts.append(_svg_polyline(bm, X, Y, _AMBER, width=2.5))
 
-    # 图例
-    ly = 84.0
-    parts.append(_legend_item(400, ly, _CYAN, "叶片中弧线", "line")); ly += 22
-    parts.append(_legend_item(400, ly, _BLUE, "吸力/压力面", "fill")); ly += 22
-    parts.append(_legend_item(400, ly, _SILVER, "外圆", "line")); ly += 22
-    parts.append(_legend_item(400, ly, _STEEL, "内圆", "line")); ly += 22
-    parts.append(_legend_item(400, ly, _AMBER, "蜗壳外沿", "dash"))
+    # 图例（底部横排，避免与叶轮重叠）
+    parts.extend(_legend_block([
+        (_CYAN, "叶片中弧线", "line"),
+        (_BLUE, "吸力/压力面", "fill"),
+        (_SILVER, "外圆", "line"),
+        (_STEEL, "内圆", "line"),
+        (_AMBER, "蜗壳外沿", "dash"),
+    ], start_y=565.0))
 
     return ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 560 620" '
             'role="img" aria-label="' + _esc(title) + '">' + "".join(parts) + "</svg>")
@@ -473,15 +490,16 @@ def volute_svg(fan: FanSpec, impeller_blades: bool = True,
         parts.append(f'<text x="{X(px) + 10:.2f}" y="{Y(py) - 8:.2f}" fill="{_RED}" '
                      f'font-size="12">{_esc("舌部")}</text>')
 
-    # 图例
-    ly = 84.0
-    parts.append(_legend_item(400, ly, _AMBER, "蜗壳螺旋线", "line")); ly += 22
-    parts.append(_legend_item(400, ly, _CYAN, "叶片中弧线", "line")); ly += 22
-    parts.append(_legend_item(400, ly, _BLUE, "吸力/压力面", "fill")); ly += 22
-    parts.append(_legend_item(400, ly, _SILVER, "外圆", "line")); ly += 22
-    parts.append(_legend_item(400, ly, _STEEL, "内圆", "line")); ly += 22
-    parts.append(_legend_item(400, ly, _GREEN, "进风口圆", "dash")); ly += 22
-    parts.append(_legend_item(400, ly, _RED, "舌部点", "fill"))
+    # 图例（底部横排，避免与蜗壳/叶轮重叠）
+    parts.extend(_legend_block([
+        (_AMBER, "蜗壳螺旋线", "line"),
+        (_CYAN, "叶片中弧线", "line"),
+        (_BLUE, "吸力/压力面", "fill"),
+        (_SILVER, "外圆", "line"),
+        (_STEEL, "内圆", "line"),
+        (_GREEN, "进风口圆", "dash"),
+        (_RED, "舌部点", "fill"),
+    ], start_y=560.0))
 
     return ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 560 620" '
             'role="img" aria-label="' + _esc(title) + '">' + "".join(parts) + "</svg>")

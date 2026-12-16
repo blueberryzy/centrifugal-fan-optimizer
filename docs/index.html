@@ -141,6 +141,7 @@
       </div>
       <div id="bladeSvg" style="max-width:560px;margin:0 auto"></div>
       <div id="blade3dSvg" style="max-width:560px;margin:10px auto 0"></div>
+      <div id="voluteSvg" style="max-width:560px;margin:10px auto 0"></div>
     </section>
 
     <section class="panel" id="tab-perf" style="display:none">
@@ -259,6 +260,7 @@
       m.innerHTML = '<div class="metric"><div class="k">错误</div><div class="v bad" style="font-size:13px">' + errs.join("<br>") + "</div></div>";
       s.innerHTML = "";
       document.getElementById("blade3dSvg").innerHTML = "";
+      document.getElementById("voluteSvg").innerHTML = "";
       return;
     }
     var chord = F.chordLength(fan) * 1000;
@@ -272,6 +274,8 @@
     // 3D 展向扭转线框（可选加分项）
     var b3d = F.buildBlade3D(fan, 5, 81);
     document.getElementById("blade3dSvg").innerHTML = F.blade3dSvg(fan, b3d);
+    // 蜗壳与集流器草图
+    document.getElementById("voluteSvg").innerHTML = F.voluteSvg(fan);
   }
 
   // ---- STEP / STL 下载 ----

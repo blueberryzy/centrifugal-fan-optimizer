@@ -1757,6 +1757,93 @@
     return '<polygon points="' + coords + '" fill="' + fill + '" fill-opacity="' + (fillOpacity == null ? 0.35 : fillOpacity) + '"' + s + '/>';
   }
 
+  function legendBlock(items, startX, startY) {
+    var out = [];
+    var x = startX, y = startY;
+    function item(color, label, shape) {
+      var sw;
+      if (shape === "fill") sw = '<rect x="' + x + '" y="' + (y - 8) + '" width="18" height="10" fill="' + color + '" fill-opacity="0.5" stroke="' + color + '"/>';
+      else if (shape === "dash") sw = '<line x1="' + x + '" y1="' + (y - 4) + '" x2="' + (x + 18) + '" y2="' + (y - 4) + '" stroke="' + color + '" stroke-width="2" stroke-dasharray="5,4"/>';
+      else sw = '<line x1="' + x + '" y1="' + (y - 4) + '" x2="' + (x + 18) + '" y2="' + (y - 4) + '" stroke="' + color + '" stroke-width="3"/>';
+      var txt = '<text x="' + (x + 26) + '" y="' + y + '" fill="' + _MUTED + '" font-size="12">' + _esc(label) + '</text>';
+      x += 106;
+      if (x > 470) { x = startX; y += 22; }
+      return sw + txt;
+    }
+    for (var i = 0; i < items.length; i++) out.push(item(items[i][0], items[i][1], items[i][2]));
+    return out.join("");
+  }
+
+  function buildVolute(fan, n) {
+    n = n || 240;
+    var rOuter = fan.outer_diameter / 2.0;
+    var gap = Math.max(fan.cut_off_gap, 1e-4);
+    var r0 = rOuter + gap;
+    var rEnd = rOuter + 4.0 * gap;
+    var tanA = Math.log(rEnd / r0) / (2 * Math.PI);
+    var pts = [];
+    for (var i = 0; i < n; i++) {
+      var th = (i / (n - 1)) * 2 * Math.PI;
+      var r = r0 * Math.exp(th * tanA);
+      pts.push([r * Math.cos(th), r * Math.sin(th)]);
+    }
+    return { points: pts, cutoff: [r0, 0.0], r_start: r0, r_end: rEnd, area_ratio: 4.0, tongue_angle_deg: 0 };
+  }
+
+  function voluteSvg(fan, opts) {
+    opts = opts || {};
+    var title = opts.title || "蜗壳与叶轮";
+    var withBlades = opts.impeller_blades !== false;
+    var rInner = fan.inner_diameter / 2.0;
+    var rOuter = fan.outer_diameter / 2.0;
+    var gap = Math.max(fan.cut_off_gap, 1e-4);
+    var r0 = rOuter + gap;
+    var rEnd = rOuter + 4.0 * gap;
+    var tanA = Math.log(rEnd / r0) / (2 * Math.PI);
+    var spiral = [];
+    for (var i = 0; i < 240; i++) {
+      var th = (i / 239) * 2 * Math.PI;
+      var r = r0 * Math.exp(th * tanA);
+      spiral.push([r * Math.cos(th), r * Math.sin(th)]);
+    }
+    var rMouth = 1.2 * rInner;
+    var limit = Math.max(rEnd, rMouth, rOuter, rInner) * 1.15;
+    var cx = 280.0, cy = 326.0, scale = 252.0 / limit;
+    function X(x) { return cx + x * scale; }
+    function Y(y) { return cy - y * scale; }
+
+    var parts = [];
+    parts.push('<rect x="0" y="0" width="560" height="620" fill="' + _BG + '"/>');
+    parts.push('<text x="280" y="30" fill="' + _TEXT + '" font-size="18" font-weight="600" text-anchor="middle">' + _esc(title) + '</text>');
+    parts.push(_svgPolyline(spiral, X, Y, _AMBER, 2.6));
+    if (withBlades) {
+      var blades = buildImpeller(fan);
+      for (var i = 0; i < blades.length; i++) {
+        var b = blades[i];
+        if (b.suction && b.pressure) {
+          parts.push(_svgPolygon(b.suction.concat(b.pressure.slice().reverse(), [b.suction[0]]), X, Y, _BLUE, 0.28, _BLUE, 0.7));
+        }
+        if (b.points) parts.push(_svgPolyline(b.points, X, Y, _CYAN, 2.0));
+      }
+    }
+    parts.push('<circle cx="' + cx.toFixed(2) + '" cy="' + cy.toFixed(2) + '" r="' + (rMouth * scale).toFixed(2) + '" fill="none" stroke="' + _GREEN + '" stroke-width="1.8" stroke-dasharray="6,4" stroke-opacity="0.9"/>');
+    parts.push('<circle cx="' + cx.toFixed(2) + '" cy="' + cy.toFixed(2) + '" r="' + (rOuter * scale).toFixed(2) + '" fill="none" stroke="' + _SILVER + '" stroke-width="2"/>');
+    parts.push('<circle cx="' + cx.toFixed(2) + '" cy="' + cy.toFixed(2) + '" r="' + (rInner * scale).toFixed(2) + '" fill="none" stroke="' + _STEEL + '" stroke-width="1.5"/>');
+    var tx = X(r0), ty = Y(0);
+    parts.push('<circle cx="' + tx.toFixed(2) + '" cy="' + ty.toFixed(2) + '" r="5" fill="' + _RED + '" stroke="' + _BG + '" stroke-width="1.2"/>');
+    parts.push('<text x="' + (tx + 10).toFixed(2) + '" y="' + (ty - 8).toFixed(2) + '" fill="' + _RED + '" font-size="12">舌部</text>');
+    parts.push(legendBlock([
+      [_AMBER, "蜗壳螺旋线", "line"],
+      [_CYAN, "叶片中弧线", "line"],
+      [_BLUE, "吸力/压力面", "fill"],
+      [_SILVER, "外圆", "line"],
+      [_STEEL, "内圆", "line"],
+      [_GREEN, "进风口圆", "dash"],
+      [_RED, "舌部点", "fill"],
+    ], 34.0, 560.0));
+    return '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 560 620" role="img" aria-label="' + _esc(title) + '">' + parts.join("") + "</svg>";
+  }
+
   function bladeSvg(fan, blade, title) {
     title = title || "叶轮与叶片型线";
     var rInner = fan.inner_diameter / 2.0;
@@ -1784,21 +1871,13 @@
     parts.push('<circle cx="' + cx.toFixed(2) + '" cy="' + cy.toFixed(2) + '" r="' + (rOuter * scale).toFixed(2) + '" fill="none" stroke="' + _SILVER + '" stroke-width="2"/>');
     parts.push('<circle cx="' + cx.toFixed(2) + '" cy="' + cy.toFixed(2) + '" r="' + (rInner * scale).toFixed(2) + '" fill="none" stroke="' + _STEEL + '" stroke-width="1.5"/>');
 
-    var ly = 84.0;
-    function legendItem(color, label, shape) {
-      var sw;
-      if (shape === "fill") sw = '<rect x="400" y="' + (ly - 8) + '" width="18" height="10" fill="' + color + '" fill-opacity="0.5" stroke="' + color + '"/>';
-      else if (shape === "dash") sw = '<line x1="400" y1="' + (ly - 4) + '" x2="418" y2="' + (ly - 4) + '" stroke="' + color + '" stroke-width="2" stroke-dasharray="5,4"/>';
-      else sw = '<line x1="400" y1="' + (ly - 4) + '" x2="418" y2="' + (ly - 4) + '" stroke="' + color + '" stroke-width="3"/>';
-      var txt = '<text x="426" y="' + ly + '" fill="' + _MUTED + '" font-size="12">' + _esc(label) + '</text>';
-      ly += 22;
-      return sw + txt;
-    }
-    parts.push(legendItem(_CYAN, "叶片中弧线", "line"));
-    parts.push(legendItem(_BLUE, "吸力/压力面", "fill"));
-    parts.push(legendItem(_SILVER, "外圆", "line"));
-    parts.push(legendItem(_STEEL, "内圆", "line"));
-    parts.push(legendItem(_AMBER, "蜗壳外沿", "dash"));
+    parts.push(legendBlock([
+      [_CYAN, "叶片中弧线", "line"],
+      [_BLUE, "吸力/压力面", "fill"],
+      [_SILVER, "外圆", "line"],
+      [_STEEL, "内圆", "line"],
+      [_AMBER, "蜗壳外沿", "dash"],
+    ], 34.0, 565.0));
 
     return '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 560 620" role="img" aria-label="' + _esc(title) + '">' + parts.join("") + "</svg>";
   }
@@ -2027,5 +2106,6 @@
     NSGA2: NSGA2, RBFModel: RBFModel, runOptimization: runOptimization,
     // 可视化
     bladeSvg: bladeSvg, blade3dSvg: blade3dSvg, paretoSvg: paretoSvg, curveSvg: curveSvg, pageHtml: pageHtml,
+    voluteSvg: voluteSvg, buildVolute: buildVolute, legendBlock: legendBlock,
   };
 });

@@ -408,7 +408,8 @@ def _rebuild_pareto_solutions(base_fan: FanSpec, op: OperatingPoint,
     return solutions
 
 
-def run_optimize(params: dict, progress_cb: Optional[Callable[[dict], None]] = None):
+def run_optimize(params: dict, progress_cb: Optional[Callable[[dict], None]] = None,
+                 method: str = "nsga2"):
     """运行优化，返回 fan.optimization.run_optimization 的结果对象。
 
     返回的 OptimizationResult 上会附加一个 ``solutions`` 属性（list[dict]，
@@ -434,28 +435,34 @@ def run_optimize(params: dict, progress_cb: Optional[Callable[[dict], None]] = N
 
     from fan import optimization as opt
 
-    fn = getattr(opt, "run_optimization", None)
-    if fn is None:
-        raise RuntimeError("fan.optimization 缺少 run_optimization 函数")
+    if method == "rl":
+        fn = getattr(opt, "run_rl_optimization", None)
+        if fn is None:
+            raise RuntimeError("fan.optimization 缺少 run_rl_optimization 函数")
+        result = fn(fan0, op_for_opt, problem, pop_size=pop_size,
+                    generations=generations, seed=seed, verbose=False)
+    else:
+        fn = getattr(opt, "run_optimization", None)
+        if fn is None:
+            raise RuntimeError("fan.optimization 缺少 run_optimization 函数")
+        kwargs = dict(
+            pop_size=pop_size,
+            generations=generations,
+            use_surrogate=use_surrogate,
+            seed=seed,
+            verbose=False,
+        )
+        if progress_cb is not None:
+            try:
+                sig = inspect.signature(fn).parameters
+                for name in ("progress_cb", "callback"):
+                    if name in sig:
+                        kwargs[name] = progress_cb
+                        break
+            except (TypeError, ValueError):
+                pass
+        result = fn(fan0, op_for_opt, problem, **kwargs)
 
-    kwargs = dict(
-        pop_size=pop_size,
-        generations=generations,
-        use_surrogate=use_surrogate,
-        seed=seed,
-        verbose=False,
-    )
-    if progress_cb is not None:
-        try:
-            sig = inspect.signature(fn).parameters
-            for name in ("progress_cb", "callback"):
-                if name in sig:
-                    kwargs[name] = progress_cb
-                    break
-        except (TypeError, ValueError):
-            pass
-
-    result = fn(fan0, op_for_opt, problem, **kwargs)
     result.solutions = _rebuild_pareto_solutions(fan0, op, result)
     return result
 
@@ -542,6 +549,35 @@ def export_blade_surfaces(params: dict, kind: str = "step",
             pass
 
 
+def export_openfoam_zip(params: dict, n_span: int = 5, n_points: int = 61) -> bytes:
+    """生成 OpenFOAM 案例目录并打包为 zip（供 st.download_button 下载）。"""
+    import os
+    import shutil
+
+    fan = build_fan(params)
+    errs = fan.validate()
+    if errs:
+        raise ValueError("；".join(errs))
+
+    from fan.cfd_export import export_openfoam_case
+
+    base = os.path.join(os.getcwd(), "_ui_of_case")
+    if os.path.isdir(base):
+        shutil.rmtree(base, ignore_errors=True)
+    try:
+        export_openfoam_case(fan, base, n_span=n_span, n_points=n_points)
+        zip_path = shutil.make_archive(base, "zip", root_dir=base)
+        with open(zip_path, "rb") as f:
+            return f.read()
+    finally:
+        shutil.rmtree(base, ignore_errors=True)
+        for p in (base + ".zip",):
+            try:
+                os.remove(p)
+            except OSError:
+                pass
+
+
 __all__ = [
     "OBJECTIVE_OPTIONS",
     "build_fan",
@@ -557,4 +593,5 @@ __all__ = [
     "pareto_solutions",
     "pareto_metrics",
     "export_blade_surfaces",
+    "export_openfoam_zip",
 ]
