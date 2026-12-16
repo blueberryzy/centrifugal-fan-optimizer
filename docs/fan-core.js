@@ -39,6 +39,9 @@
   var CURVE_ARC = "arc";
   var CURVE_LOG_SPIRAL = "log_spiral";
   var CURVE_BEZIER = "bezier";
+  var CURVE_C = "c";                       // C 型（前弯叶片，beta2 > 90°）
+  var CURVE_S = "s";                       // S 型（反曲叶片，beta 分段线性过 90°）
+  var CURVE_TYPES = [CURVE_ARC, CURVE_LOG_SPIRAL, CURVE_BEZIER, CURVE_C, CURVE_S];
 
   function deg2rad(x) { return x * DEG; }
   function rad2deg(x) { return x / DEG; }
@@ -112,6 +115,7 @@
       outlet_angle: 62.0,
       blade_thickness: 0.0012,
       curve_type: CURVE_ARC,
+      twist_angle: 0.0,
       volute_width: 0.032,
       cut_off_gap: 0.006,
     };
@@ -135,9 +139,9 @@
     if (fan.blade_width <= 0) errs.push("叶宽必须为正");
     if (fan.blade_count < 3) errs.push("叶片数至少为 3");
     if (!(fan.inlet_angle > 0 && fan.inlet_angle < 90) ||
-        !(fan.outlet_angle > 0 && fan.outlet_angle < 110)) errs.push("叶片安装角必须在合理范围");
+        !(fan.outlet_angle > 0 && fan.outlet_angle < 170)) errs.push("叶片安装角必须在合理范围");
     if (fan.blade_thickness <= 0) errs.push("叶片厚度必须为正");
-    if ([CURVE_ARC, CURVE_LOG_SPIRAL, CURVE_BEZIER].indexOf(fan.curve_type) < 0) errs.push("未知叶型类型");
+    if (CURVE_TYPES.indexOf(fan.curve_type) < 0) errs.push("未知叶型类型");
     return errs;
   }
 
@@ -327,20 +331,97 @@
     return { pts: pts, betaDeg: betaDeg, tangent: tangent };
   }
 
-  function _camberLine(fan, nPoints) {
-    var n = Math.max(Math.floor(nPoints), 2);
+  /* ---- C 型 / S 型：数值积分 dθ/dr = cot(β(r))/r = 1/(r·tan(β(r))) ---- */
+  function _cot(beta) {
+    var s = Math.sin(beta), c = Math.cos(beta);
+    if (Math.abs(s) < 1e-14) return c > 0.0 ? 1e14 : -1e14;
+    return c / s;
+  }
+
+  function _betaFnCS(kind, b1, b2, r1, r2) {
+    // C 型：β(r) = β1 + (β2' − β1)·(r−r1)/(r2−r1)，β2' = β2（若 β2>90°）否则 β2+90°
+    // S 型：分段线性经 β_infl=90° 拐点（r_mid=(r1+r2)/2）
+    if (kind === CURVE_C) {
+      var b2p = b2 > Math.PI / 2.0 ? b2 : b2 + Math.PI / 2.0;
+      return function (rr) { return b1 + (b2p - b1) * (rr - r1) / (r2 - r1); };
+    }
+    var rMid = 0.5 * (r1 + r2);
+    var bInfl = Math.PI / 2.0;
+    return function (rr) {
+      if (rr <= rMid) return b1 + (bInfl - b1) * (rr - r1) / (rMid - r1);
+      return bInfl + (b2 - bInfl) * (rr - rMid) / (r2 - rMid);
+    };
+  }
+
+  function _rk4IntegrateTheta(betaR, r1, r2, nSteps) {
+    nSteps = Math.max(Math.floor(nSteps), 2000);
+    var h = (r2 - r1) / nSteps;
+    var rs = new Array(nSteps + 1);
+    var ys = new Array(nSteps + 1);
+    rs[0] = r1; ys[0] = 0.0;
+    var r = r1, y = 0.0;
+    for (var i = 0; i < nSteps; i++) {
+      var k1 = _cot(betaR(r)) / r;
+      var k2 = _cot(betaR(r + 0.5 * h)) / (r + 0.5 * h);
+      var k3 = _cot(betaR(r + 0.5 * h)) / (r + 0.5 * h);
+      var k4 = _cot(betaR(r + h)) / (r + h);
+      y = y + (h / 6.0) * (k1 + 2.0 * k2 + 2.0 * k3 + k4);
+      r = r + h;
+      rs[i + 1] = r;
+      ys[i + 1] = y;
+    }
+    return { r: rs, theta: ys };
+  }
+
+  function _numericCamber(fan, b1Deg, b2Deg, n, kind) {
+    n = Math.max(Math.floor(n), 2);
     var r1 = fan.inner_diameter / 2.0;
     var r2 = fan.outer_diameter / 2.0;
-    var b1 = deg2rad(fan.inlet_angle);
-    var b2 = deg2rad(fan.outlet_angle);
-    if (fan.curve_type === CURVE_ARC) return _arcCamber(r1, r2, b1, b2, n);
-    if (fan.curve_type === CURVE_LOG_SPIRAL) return _logSpiralCamber(r1, r2, b1, b2, n);
+    var b1 = deg2rad(b1Deg);
+    var b2 = deg2rad(b2Deg);
+    var betaR = _betaFnCS(kind, b1, b2, r1, r2);
+    var dense = _rk4IntegrateTheta(betaR, r1, r2, 8000);
+    var rOut = linspace(r1, r2, n);
+    var pts = [], betaDeg = [], tangent = [];
+    for (var j = 0; j < n; j++) {
+      var th = interp1(rOut[j], dense.r, dense.theta);
+      var x = rOut[j] * Math.cos(th);
+      var y = rOut[j] * Math.sin(th);
+      pts.push([x, y]);
+      var bj = betaR(rOut[j]);
+      betaDeg.push(rad2deg(bj));
+      // 切线 t = sinβ·e_r + cosβ·e_θ（e_θ = (−sinθ, cosθ)）
+      var erx = Math.cos(th), ery = Math.sin(th);
+      var etx = -Math.sin(th), ety = Math.cos(th);
+      var sb = Math.sin(bj), cb = Math.cos(bj);
+      tangent.push([sb * erx + cb * etx, sb * ery + cb * ety]);
+    }
+    return { pts: pts, betaDeg: betaDeg, tangent: tangent };
+  }
+
+  function _cCamber(fan, b1deg, b2deg, n) { return _numericCamber(fan, b1deg, b2deg, n, CURVE_C); }
+  function _sCamber(fan, b1deg, b2deg, n) { return _numericCamber(fan, b1deg, b2deg, n, CURVE_S); }
+
+  function _camberXY(fan, b1Deg, b2Deg, n) {
+    n = Math.max(Math.floor(n), 2);
+    var r1 = fan.inner_diameter / 2.0;
+    var r2 = fan.outer_diameter / 2.0;
+    var b1 = deg2rad(b1Deg);
+    var b2 = deg2rad(b2Deg);
+    var ct = fan.curve_type;
+    if (ct === CURVE_ARC) return _arcCamber(r1, r2, b1, b2, n);
+    if (ct === CURVE_LOG_SPIRAL) return _logSpiralCamber(r1, r2, b1, b2, n);
+    if (ct === CURVE_C) return _cCamber(fan, b1Deg, b2Deg, n);
+    if (ct === CURVE_S) return _sCamber(fan, b1Deg, b2Deg, n);
     return _bezierCamber(r1, r2, b1, b2, n);
   }
 
-  function buildBlade(fan, nPoints) {
-    nPoints = nPoints || 161;
-    var c = _camberLine(fan, nPoints);
+  function _camberLine(fan, nPoints) {
+    return _camberXY(fan, fan.inlet_angle, fan.outlet_angle, nPoints);
+  }
+
+  function _sectionPoints(fan, beta1, beta2, nPoints) {
+    var c = _camberXY(fan, +beta1, +beta2, nPoints);
     var pts = c.pts, tangent = c.tangent;
     var halfT = 0.5 * fan.blade_thickness;
     var suction = [], pressure = [];
@@ -350,8 +431,41 @@
       suction.push([pts[i][0] - halfT * nx, pts[i][1] - halfT * ny]);
       pressure.push([pts[i][0] + halfT * nx, pts[i][1] + halfT * ny]);
     }
-    var radius = pts.map(function (p) { return Math.hypot(p[0], p[1]); });
-    return { points: pts, suction: suction, pressure: pressure, radius: radius };
+    return { camber: pts, suction: suction, pressure: pressure };
+  }
+
+  function buildBlade(fan, nPoints) {
+    nPoints = nPoints || 161;
+    var sec = _sectionPoints(fan, fan.inlet_angle, fan.outlet_angle, nPoints);
+    var radius = sec.camber.map(function (p) { return Math.hypot(p[0], p[1]); });
+    return { points: sec.camber, suction: sec.suction, pressure: sec.pressure, radius: radius };
+  }
+
+  function buildBlade3D(fan, nSpan, nPoints) {
+    nSpan = nSpan == null ? 5 : nSpan;
+    nPoints = nPoints == null ? 81 : nPoints;
+    nSpan = Math.max(Math.floor(nSpan), 2);
+    nPoints = Math.max(Math.floor(nPoints), 2);
+    var twist = fan.twist_angle == null ? 0.0 : +fan.twist_angle;
+    var spans = linspace(0.0, 1.0, nSpan);
+    var camber = [], pressure = [], suction = [];
+    for (var i = 0; i < spans.length; i++) {
+      var s = spans[i];
+      var b1 = fan.inlet_angle + twist * s;
+      var b2 = fan.outlet_angle + twist * s;
+      var sec = _sectionPoints(fan, b1, b2, nPoints);
+      var z = s * fan.blade_width;
+      var cam = [], pre = [], suc = [];
+      for (var j = 0; j < nPoints; j++) {
+        cam.push([sec.camber[j][0], sec.camber[j][1], z]);
+        pre.push([sec.pressure[j][0], sec.pressure[j][1], z]);
+        suc.push([sec.suction[j][0], sec.suction[j][1], z]);
+      }
+      camber.push(cam);
+      pressure.push(pre);
+      suction.push(suc);
+    }
+    return { spans: spans, camber: camber, pressure: pressure, suction: suction };
   }
 
   function _rotatePts(pts, ang) {
@@ -400,6 +514,349 @@
     var r2 = fan.outer_diameter / 2.0;
     var rMid = 0.5 * (r1 + r2);
     return fan.blade_count * chordLength(fan) / (2.0 * Math.PI * rMid);
+  }
+
+  /* ==========================================================================
+   * 2.5 STEP / STL 导出（step_export.py 移植）
+   * ========================================================================== */
+  var _MM = 1000.0;
+  var _TOL_DEC = 6;
+
+  function _roundN(v, dec) {
+    var f = Math.pow(10, dec);
+    return Math.round(v * f) / f;
+  }
+  function _fmtG(x, sig) {
+    var v = +x;
+    if (!Number.isFinite(v)) return "0";
+    if (v === 0) return "0";
+    var s = v.toPrecision(sig);
+    if (s.indexOf("e") < 0 && s.indexOf(".") >= 0) s = s.replace(/\.?0+$/, "");
+    return s;
+  }
+  function _cross3(a, b) {
+    return [
+      a[1] * b[2] - a[2] * b[1],
+      a[2] * b[0] - a[0] * b[2],
+      a[0] * b[1] - a[1] * b[0],
+    ];
+  }
+
+  function faceGrids(blade3d) {
+    var P = blade3d.pressure, S = blade3d.suction;
+    function col0(g) { return g.map(function (r) { return r[0]; }); }
+    function colLast(g) { return g.map(function (r) { return r[r.length - 1]; }); }
+    return [
+      ["pressure", P],
+      ["suction", S],
+      ["hub", [P[0], S[0]]],
+      ["shroud", [P[P.length - 1], S[S.length - 1]]],
+      ["leading", [col0(P), col0(S)]],
+      ["trailing", [colLast(P), colLast(S)]],
+    ];
+  }
+
+  function _triangulateGrids(grids) {
+    var tris = [];
+    for (var g = 0; g < grids.length; g++) {
+      var grid = grids[g][1];
+      var V = grid.length, U = grid[0].length;
+      for (var i = 0; i < V - 1; i++) {
+        for (var j = 0; j < U - 1; j++) {
+          var a = grid[i][j], b = grid[i][j + 1], c = grid[i + 1][j + 1], d = grid[i + 1][j];
+          tris.push([a, b, c]);
+          tris.push([a, c, d]);
+        }
+      }
+    }
+    return tris;
+  }
+
+  function _dedupe(triangles) {
+    var vmap = {};
+    var verts = [];
+    var faces = [];
+    for (var t = 0; t < triangles.length; t++) {
+      var tri = triangles[t];
+      var idxs = [];
+      for (var p = 0; p < 3; p++) {
+        var pt = tri[p];
+        var key = _roundN(pt[0], _TOL_DEC) + "," + _roundN(pt[1], _TOL_DEC) + "," + _roundN(pt[2], _TOL_DEC);
+        if (!(key in vmap)) { vmap[key] = verts.length; verts.push(pt); }
+        idxs.push(vmap[key]);
+      }
+      faces.push(idxs);
+    }
+    return { verts: verts, faces: faces };
+  }
+
+  function _orientClosedMesh(verts, faces) {
+    var F = faces.map(function (f) { return f.slice(); });
+    var nF = F.length;
+    var edgeFaces = {};
+    function ekey(x, y) { return Math.min(x, y) + "," + Math.max(x, y); }
+    for (var fi = 0; fi < nF; fi++) {
+      var a = F[fi][0], b = F[fi][1], c = F[fi][2];
+      var es = [[a, b], [b, c], [c, a]];
+      for (var e = 0; e < 3; e++) {
+        var k = ekey(es[e][0], es[e][1]);
+        if (!edgeFaces[k]) edgeFaces[k] = [];
+        edgeFaces[k].push([fi, es[e][0], es[e][1]]);
+      }
+    }
+    var watertight = true;
+    for (var kk in edgeFaces) { if (edgeFaces[kk].length !== 2) watertight = false; }
+
+    function dedges(fi) {
+      var a2 = F[fi][0], b2 = F[fi][1], c2 = F[fi][2];
+      return [[a2, b2], [b2, c2], [c2, a2]];
+    }
+    var visited = new Array(nF).fill(false);
+    visited[0] = true;
+    var stack = [0];
+    while (stack.length) {
+      var fi2 = stack.pop();
+      var es2 = dedges(fi2);
+      for (var e2 = 0; e2 < 3; e2++) {
+        var k2 = ekey(es2[e2][0], es2[e2][1]);
+        var list = edgeFaces[k2];
+        for (var m = 0; m < list.length; m++) {
+          var fj = list[m][0], fx = list[m][1], fy = list[m][2];
+          if (fj === fi2 || visited[fj]) continue;
+          if (fx === es2[e2][0] && fy === es2[e2][1]) {
+            F[fj] = [F[fj][0], F[fj][2], F[fj][1]];
+          }
+          visited[fj] = true;
+          stack.push(fj);
+        }
+      }
+    }
+    var connected = visited.every(function (b) { return b; });
+    var vol = 0.0;
+    for (var i = 0; i < nF; i++) {
+      var v0 = verts[F[i][0]], v1 = verts[F[i][1]], v2 = verts[F[i][2]];
+      var cr = _cross3(v1, v2);
+      vol += (v0[0] * cr[0] + v0[1] * cr[1] + v0[2] * cr[2]) / 6.0;
+    }
+    if (vol < 0) {
+      for (var j = 0; j < nF; j++) F[j] = [F[j][0], F[j][2], F[j][1]];
+      vol = -vol;
+    }
+    return { faces: F, watertight: watertight, connected: connected, volume: vol };
+  }
+
+  function buildMesh(blade3d) {
+    var dd = _dedupe(_triangulateGrids(faceGrids(blade3d)));
+    var res = _orientClosedMesh(dd.verts, dd.faces);
+    if (!(res.watertight && res.connected)) {
+      throw new Error("叶面网格未闭合：watertight=" + res.watertight + ", connected=" + res.connected);
+    }
+    return { verts: dd.verts, faces: res.faces };
+  }
+
+  function generateSTL(fan, blade3d, ascii) {
+    ascii = ascii == null ? true : ascii;  // 前端仅输出 ASCII 文本 STL
+    var mesh = buildMesh(blade3d);
+    var verts = mesh.verts, faces = mesh.faces;
+    var vmm = verts.map(function (p) { return [p[0] * _MM, p[1] * _MM, p[2] * _MM]; });
+    var lines = ["solid fan_blade"];
+    for (var i = 0; i < faces.length; i++) {
+      var a = faces[i][0], b = faces[i][1], c = faces[i][2];
+      var p0 = vmm[a], p1 = vmm[b], p2 = vmm[c];
+      var n = _cross3([p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]],
+                      [p2[0] - p0[0], p2[1] - p0[1], p2[2] - p0[2]]);
+      var nn = Math.hypot(n[0], n[1], n[2]);
+      var nx, ny, nz;
+      if (nn > 1e-12) { nx = n[0] / nn; ny = n[1] / nn; nz = n[2] / nn; }
+      else { nx = ny = nz = 0.0; }
+      lines.push("  facet normal " + _fmtG(nx, 7) + " " + _fmtG(ny, 7) + " " + _fmtG(nz, 7));
+      lines.push("    outer loop");
+      lines.push("      vertex " + _fmtG(p0[0], 7) + " " + _fmtG(p0[1], 7) + " " + _fmtG(p0[2], 7));
+      lines.push("      vertex " + _fmtG(p1[0], 7) + " " + _fmtG(p1[1], 7) + " " + _fmtG(p1[2], 7));
+      lines.push("      vertex " + _fmtG(p2[0], 7) + " " + _fmtG(p2[1], 7) + " " + _fmtG(p2[2], 7));
+      lines.push("    endloop");
+      lines.push("  endfacet");
+    }
+    lines.push("endsolid fan_blade");
+    return lines.join("\n") + "\n";
+  }
+
+  function _knots1(k) {
+    var a = [];
+    for (var i = 0; i < k; i++) a.push(i);
+    var b = [2];
+    for (var j = 0; j < k - 2; j++) b.push(1);
+    b.push(2);
+    return [a, b];
+  }
+
+  function _StepWriter() {
+    this.lines = [];
+    this._n = 0;
+  }
+  _StepWriter.prototype.nxt = function () { this._n += 1; return this._n; };
+  _StepWriter.prototype.emit = function (s) {
+    var eid = this.nxt();
+    this.lines.push("#" + eid + " = " + s);
+    return eid;
+  };
+  _StepWriter.prototype.point = function (x, y, z) {
+    return this.emit("CARTESIAN_POINT('',(" + _fmtG(x, 9) + "," + _fmtG(y, 9) + "," + _fmtG(z, 9) + "))");
+  };
+  _StepWriter.prototype.bsplineCurveDeg1 = function (pts) {
+    var k = pts.length;
+    var t = _knots1(k);
+    var refs = pts.map(function (p) { return "#" + p; }).join(",");
+    return this.emit(
+      "B_SPLINE_CURVE_WITH_KNOTS('',1,(" + refs + "),.UNSPECIFIED.,.F.,.F.," +
+      "(" + t[0].join(",") + "),(" + t[1].join(",") + "),.UNSPECIFIED.)"
+    );
+  };
+  _StepWriter.prototype.bsplineSurfaceDeg1 = function (idgrid) {
+    var V = idgrid.length, U = idgrid[0].length;
+    var rows = [];
+    for (var i = 0; i < V; i++) {
+      rows.push("(" + idgrid[i].map(function (j) { return "#" + j; }).join(",") + ")");
+    }
+    var ctrl = "(" + rows.join(",") + ")";
+    var tU = _knots1(U), tV = _knots1(V);
+    return this.emit(
+      "B_SPLINE_SURFACE_WITH_KNOTS('',1,1," + ctrl + ",.UNSPECIFIED.,.F.,.F.,.F.," +
+      "(" + tU[0].join(",") + "),(" + tV[0].join(",") + "),(" + tU[1].join(",") + "),(" + tV[1].join(",") + "),.UNSPECIFIED.)"
+    );
+  };
+  _StepWriter.prototype.vertexPoint = function (ptId) { return this.emit("VERTEX_POINT('',#" + ptId + ")"); };
+  _StepWriter.prototype.edgeCurve = function (v0, v1, curveId) { return this.emit("EDGE_CURVE('',#" + v0 + ",#" + v1 + ",#" + curveId + ",.T.)"); };
+  _StepWriter.prototype.orientedEdge = function (edgeId, orient) { return this.emit("ORIENTED_EDGE('',*,*,#" + edgeId + "," + orient + ")"); };
+  _StepWriter.prototype.edgeLoop = function (oeIds) { return this.emit("EDGE_LOOP('',(" + oeIds.map(function (i) { return "#" + i; }).join(",") + "))"); };
+  _StepWriter.prototype.faceOuterBound = function (loopId) { return this.emit("FACE_OUTER_BOUND('',#" + loopId + ",.T.)"); };
+  _StepWriter.prototype.advancedFace = function (surfId, boundId) { return this.emit("ADVANCED_FACE('',(#" + boundId + "),#" + surfId + ",.T.)"); };
+  _StepWriter.prototype.openShell = function (faceIds) { return this.emit("OPEN_SHELL('',(" + faceIds.map(function (i) { return "#" + i; }).join(",") + "))"); };
+  _StepWriter.prototype.brepShape = function (shellId, ctxId) { return this.emit("ADVANCED_BREP_SHAPE_REPRESENTATION('',(#" + shellId + "),#" + ctxId + ")"); };
+
+  function _stepContext(w) {
+    var u = w.emit("(LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.MILLI.,.METRE.))");
+    var a = w.emit("(NAMED_UNIT(*) PLANE_ANGLE_UNIT() SI_UNIT($,.RADIAN.))");
+    var s = w.emit("(NAMED_UNIT(*) SI_UNIT($,.STERADIAN.) SOLID_ANGLE_UNIT())");
+    var gunc = w.emit("UNCERTAINTY_MEASURE_WITH_UNIT(LENGTH_MEASURE(1.0e-06),#" + u + ",'distance_accuracy_value','confusion accuracy')");
+    return w.emit("(GEOMETRIC_REPRESENTATION_CONTEXT(3) GLOBAL_UNCERTAINTY_ASSIGNED_CONTEXT((#" + gunc + ")) GLOBAL_UNIT_ASSIGNED_CONTEXT((#" + u + ",#" + a + ",#" + s + ")) REPRESENTATION_CONTEXT('Context 1','3D'))");
+  }
+
+  function generateStep(fan, blade3d) {
+    var grids = faceGrids(blade3d);
+    var w = new _StepWriter();
+    var ctxId = _stepContext(w);
+
+    var ptMap = {};
+    function pkey(p) {
+      return _roundN(p[0] * _MM, _TOL_DEC) + "," + _roundN(p[1] * _MM, _TOL_DEC) + "," + _roundN(p[2] * _MM, _TOL_DEC);
+    }
+    for (var gi = 0; gi < grids.length; gi++) {
+      var g = grids[gi][1];
+      for (var i = 0; i < g.length; i++) {
+        for (var j = 0; j < g[i].length; j++) {
+          var p = g[i][j];
+          var k = pkey(p);
+          if (!(k in ptMap)) ptMap[k] = w.point(p[0] * _MM, p[1] * _MM, p[2] * _MM);
+        }
+      }
+    }
+
+    function toIdgrid(g) {
+      var V = g.length, U = g[0].length;
+      var out = [];
+      for (var i = 0; i < V; i++) {
+        var row = [];
+        for (var j = 0; j < U; j++) row.push(ptMap[pkey(g[i][j])]);
+        out.push(row);
+      }
+      return out;
+    }
+
+    var faceIdgrids = grids.map(function (ng) { return [ng[0], toIdgrid(ng[1])]; });
+
+    function sides(idg) {
+      var V = idg.length, U = idg[0].length;
+      var s0 = [], s1 = [], s2 = [], s3 = [];
+      for (var i = 0; i < V; i++) { s0.push(idg[i][0]); s1.push(idg[i][U - 1]); }
+      for (var j = 0; j < U; j++) { s2.push(idg[0][j]); s3.push(idg[V - 1][j]); }
+      return [s0, s1, s2, s3];
+    }
+
+    var edgeRegistry = {};
+    var vertexRegistry = {};
+    function vertexFor(ptId) {
+      if (!(ptId in vertexRegistry)) vertexRegistry[ptId] = w.vertexPoint(ptId);
+      return vertexRegistry[ptId];
+    }
+    function edgeFor(side) {
+      var sorted = side.slice().sort(function (a, b) { return a - b; });
+      var key = sorted.join(",");
+      if (!(key in edgeRegistry)) {
+        var v0 = vertexFor(side[0]);
+        var v1 = vertexFor(side[side.length - 1]);
+        var curve = w.bsplineCurveDeg1(side);
+        var edge = w.edgeCurve(v0, v1, curve);
+        edgeRegistry[key] = { ids: side.slice(), edge: edge };
+      }
+      var rec = edgeRegistry[key];
+      var orient = side.join(",") === rec.ids.join(",") ? ".T." : ".F.";
+      return { edge: rec.edge, orient: orient };
+    }
+
+    var faceIds = [];
+    for (var f = 0; f < faceIdgrids.length; f++) {
+      var idg = faceIdgrids[f][1];
+      var surfId = w.bsplineSurfaceDeg1(idg);
+      var ss = sides(idg);
+      var oeIds = [];
+      for (var si = 0; si < 4; si++) {
+        var ef = edgeFor(ss[si]);
+        oeIds.push(w.orientedEdge(ef.edge, ef.orient));
+      }
+      var loopId = w.edgeLoop(oeIds);
+      var boundId = w.faceOuterBound(loopId);
+      faceIds.push(w.advancedFace(surfId, boundId));
+    }
+
+    var shellId = w.openShell(faceIds);
+    w.brepShape(shellId, ctxId);
+
+    var body = w.lines.join("\n");
+    return "ISO-10303-21;\n" +
+      "HEADER;\n" +
+      "FILE_DESCRIPTION(('centrifugal fan blade surfaces'),'2;1');\n" +
+      "FILE_NAME('fan_blade.stp','2026-12-16T00:00:00',('centrifugal-fan-optimizer'),(''),'','','');\n" +
+      "FILE_SCHEMA(('AUTOMOTIVE_DESIGN'));\n" +
+      "ENDSEC;\n" +
+      "DATA;\n" +
+      body + "\n" +
+      "ENDSEC;\n" +
+      "END-ISO-10303-21;\n";
+  }
+
+  function validateStep(text) {
+    var errors = [];
+    if (!text.replace(/^\s+/, "").startsWith("ISO-10303-21;")) errors.push("缺少 ISO-10303-21; 头");
+    if (!text.replace(/\s+$/, "").endsWith("END-ISO-10303-21;")) errors.push("缺少 END-ISO-10303-21; 尾");
+    if (text.indexOf("HEADER;") < 0 || text.indexOf("DATA;") < 0) errors.push("缺少 HEADER;/DATA; 段");
+    var opens = (text.match(/\(/g) || []).length;
+    var closes = (text.match(/\)/g) || []).length;
+    if (opens !== closes) errors.push("括号不平衡");
+    var defined = {};
+    var dm = text.match(/^#(\d+)\s*=/gm);
+    if (dm) { for (var i = 0; i < dm.length; i++) { var mm = dm[i].match(/#(\d+)/); defined[+mm[1]] = true; } }
+    var refs = {};
+    var rm = text.match(/#(\d+)/g);
+    if (rm) { for (var j = 0; j < rm.length; j++) refs[+rm[j].slice(1)] = true; }
+    var missing = [];
+    for (var key in refs) { if (!defined[key]) missing.push(+key); }
+    missing.sort(function (a, b) { return a - b; });
+    if (missing.length) errors.push("引用了未定义实体：" + missing.slice(0, 12).join(",") + (missing.length > 12 ? "..." : ""));
+    ["B_SPLINE_SURFACE_WITH_KNOTS", "ADVANCED_FACE", "OPEN_SHELL", "ADVANCED_BREP_SHAPE_REPRESENTATION"].forEach(function (need) {
+      if (text.indexOf(need) < 0) errors.push("缺少实体 " + need);
+    });
+    return { ok: errors.length === 0, errors: errors };
   }
 
   /* ==========================================================================
@@ -1314,6 +1771,70 @@
     return '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 560 620" role="img" aria-label="' + _esc(title) + '">' + parts.join("") + "</svg>";
   }
 
+  function blade3dSvg(fan, blade3d, title) {
+    // 简单的斜投影线框：把若干展向截面（最多 5 层）投影叠画，帮助理解扭转。
+    title = title || "3D 展向扭转线框";
+    var W = 560, H = 560;
+    var kz = 0.5;
+    var spans = blade3d.spans;
+    var nSpan = spans.length;
+    var nPts = blade3d.camber[0].length;
+    var L = Math.min(nSpan, 5);
+    var layers = [];
+    for (var k = 0; k < L; k++) layers.push(L === 1 ? 0 : Math.round(k * (nSpan - 1) / (L - 1)));
+
+    function pr(p) { return [p[0] - kz * p[2], p[1] - kz * p[2]]; }
+
+    var minU = Infinity, maxU = -Infinity, minV = Infinity, maxV = -Infinity;
+    function scan(pts) {
+      for (var i = 0; i < pts.length; i++) {
+        var q = pr(pts[i]);
+        if (q[0] < minU) minU = q[0]; if (q[0] > maxU) maxU = q[0];
+        if (q[1] < minV) minV = q[1]; if (q[1] > maxV) maxV = q[1];
+      }
+    }
+    for (var a = 0; a < layers.length; a++) {
+      var ii = layers[a];
+      scan(blade3d.camber[ii]);
+      scan(blade3d.pressure[ii]);
+      scan(blade3d.suction[ii]);
+    }
+    if (!Number.isFinite(minU)) { minU = -0.05; maxU = 0.05; minV = -0.05; maxV = 0.05; }
+    var spanU = (maxU - minU) || 1e-6, spanV = (maxV - minV) || 1e-6;
+    var cx = W / 2, cy = H / 2;
+    var scale = Math.min((W - 40) / spanU, (H - 60) / spanV);
+    function X(u) { return cx + (u - (minU + maxU) / 2) * scale; }
+    function Y(v) { return cy + ((minV + maxV) / 2 - v) * scale; }
+
+    var parts = [];
+    parts.push('<rect x="0" y="0" width="' + W + '" height="' + H + '" fill="' + _BG + '"/>');
+    parts.push('<text x="' + (W / 2) + '" y="26" fill="' + _TEXT + '" font-size="17" font-weight="600" text-anchor="middle">' + _esc(title) + '</text>');
+
+    function polyline(pts, color, width, dash) {
+      var coords = pts.map(function (p) {
+        var q = pr(p);
+        return X(q[0]).toFixed(2) + "," + Y(q[1]).toFixed(2);
+      }).join(" ");
+      var d = dash ? ' stroke-dasharray="' + dash + '"' : "";
+      return '<polyline points="' + coords + '" fill="none" stroke="' + color + '" stroke-width="' + width + '" stroke-linejoin="round" stroke-linecap="round"' + d + '/>';
+    }
+
+    for (var b = 0; b < layers.length; b++) {
+      var idx = layers[b];
+      var f = layers.length > 1 ? b / (layers.length - 1) : 0;
+      var hue = Math.round(185 - 35 * f);
+      var col = "hsl(" + hue + ", 75%, " + (55 + 12 * f) + "%)";
+      parts.push(polyline(blade3d.suction[idx], col, 1.1));
+      parts.push(polyline(blade3d.pressure[idx], col, 1.1));
+      parts.push(polyline(blade3d.camber[idx], _CYAN, 2.2));
+    }
+
+    parts.push('<line x1="18" y1="' + (H - 18) + '" x2="42" y2="' + (H - 18) + '" stroke="' + _CYAN + '" stroke-width="2.5"/>');
+    parts.push('<text x="48" y="' + (H - 14) + '" fill="' + _MUTED + '" font-size="12">各层中弧线（轮毂→前盘渐深）· twist=' + _fmtNum(fan.twist_angle == null ? 0 : fan.twist_angle) + "°</text>");
+
+    return '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="' + _esc(title) + '">' + parts.join("") + "</svg>";
+  }
+
   function _cartesianHead(xlim, ylim, title, xLabel, yLabel, width, height) {
     width = width || 720; height = height || 460;
     var ml = 72, mr = 24, mt = 40, mb = 56;
@@ -1446,6 +1967,7 @@
     // 常量
     RHO_AIR: RHO_AIR, MU_AIR: MU_AIR, C_SOUND: C_SOUND, P0_REF: P0_REF, G: G, DEG: DEG,
     CURVE_ARC: CURVE_ARC, CURVE_LOG_SPIRAL: CURVE_LOG_SPIRAL, CURVE_BEZIER: CURVE_BEZIER,
+    CURVE_C: CURVE_C, CURVE_S: CURVE_S, CURVE_TYPES: CURVE_TYPES,
     // 工具
     deg2rad: deg2rad, rad2deg: rad2deg, clamp: clamp,
     tipSpeed: tipSpeed, bladePassFrequency: bladePassFrequency,
@@ -1455,8 +1977,11 @@
     DEFAULT_VARIABLES: DEFAULT_VARIABLES, DEFAULT_OBJECTIVES: DEFAULT_OBJECTIVES, DEFAULT_CONSTRAINTS: DEFAULT_CONSTRAINTS,
     objectiveSens: objectiveSens, constraintViolation: constraintViolation,
     // 几何
-    buildBlade: buildBlade, buildImpeller: buildImpeller,
+    buildBlade: buildBlade, buildImpeller: buildImpeller, buildBlade3D: buildBlade3D,
     chordLength: chordLength, solidity: solidity, bladeAngleDistribution: bladeAngleDistribution,
+    // STEP / STL
+    faceGrids: faceGrids, buildMesh: buildMesh,
+    generateStep: generateStep, generateSTL: generateSTL, validateStep: validateStep,
     // 气动
     predictAero: predictAero, perfCurve: perfCurve,
     // 声学
@@ -1468,6 +1993,6 @@
     decodeVector: decodeVector, nonDominatedSort: nonDominatedSort, crowdingDistance: crowdingDistance,
     NSGA2: NSGA2, RBFModel: RBFModel, runOptimization: runOptimization,
     // 可视化
-    bladeSvg: bladeSvg, paretoSvg: paretoSvg, curveSvg: curveSvg, pageHtml: pageHtml,
+    bladeSvg: bladeSvg, blade3dSvg: blade3dSvg, paretoSvg: paretoSvg, curveSvg: curveSvg, pageHtml: pageHtml,
   };
 });

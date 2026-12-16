@@ -77,6 +77,93 @@ if (res.pareto_indices.length > 0) {
   console.error("FAIL NSGA2.toy.pareto: Pareto 为空");
 }
 
+// ---------- (5) C 型 / S 型中弧线 ----------
+const fanC = Object.assign({}, fc.defaultFan(), { curve_type: "c", outlet_angle: 135.0 });
+if (fc.validateFan(fanC).length === 0) {
+  passed++;
+  console.log("PASS C型 validateFan: outlet=135° 合法");
+} else {
+  failures++;
+  console.error("FAIL C型 validateFan: " + fc.validateFan(fanC).join("；"));
+}
+const betaC = fc.bladeAngleDistribution(fanC, 161).beta;
+const betaCout = betaC[betaC.length - 1];
+check("C型 出口 β2", betaCout, 135.0, 1.0);
+if (betaCout > 100) {
+  passed++;
+  console.log(`PASS C型 出口 β>100: ${betaCout.toFixed(2)}°`);
+} else {
+  failures++;
+  console.error(`FAIL C型 出口 β>100: ${betaCout.toFixed(2)}°`);
+}
+
+const fanS = Object.assign({}, fc.defaultFan(), { curve_type: "s", inlet_angle: 30.0, outlet_angle: 135.0 });
+const betaS = fc.bladeAngleDistribution(fanS, 161).beta;
+const minS = Math.min.apply(null, betaS);
+const maxS = Math.max.apply(null, betaS);
+if (minS <= 90 && 90 <= maxS) {
+  passed++;
+  console.log(`PASS S型 β 跨 90°: min=${minS.toFixed(2)}° max=${maxS.toFixed(2)}°`);
+} else {
+  failures++;
+  console.error(`FAIL S型 β 跨 90°: min=${minS.toFixed(2)}° max=${maxS.toFixed(2)}°`);
+}
+
+// ---------- (6) 3D 展向扭转 ----------
+const fanT = Object.assign({}, fc.defaultFan(), { twist_angle: 15.0 });
+const b3d = fc.buildBlade3D(fanT, 5, 41);
+const shapeOk = b3d.camber.length === 5 && b3d.camber[0].length === 41 && b3d.camber[0][0].length === 3;
+if (shapeOk) {
+  passed++;
+  console.log("PASS buildBlade3D 形状: (5,41,3)");
+} else {
+  failures++;
+  console.error(`FAIL buildBlade3D 形状: (${b3d.camber.length},${b3d.camber[0].length},${b3d.camber[0][0].length})`);
+}
+if (Math.abs(b3d.camber[0][0][2]) < 1e-9) {
+  passed++;
+  console.log("PASS buildBlade3D z 首层: ≈0");
+} else {
+  failures++;
+  console.error(`FAIL buildBlade3D z 首层: ${b3d.camber[0][0][2]}`);
+}
+check("buildBlade3D z 末层", b3d.camber[4][0][2], fanT.blade_width, 1.0);
+const midIdx = 20;
+const dp = Math.hypot(
+  b3d.pressure[2][midIdx][0] - b3d.suction[2][midIdx][0],
+  b3d.pressure[2][midIdx][1] - b3d.suction[2][midIdx][1],
+  b3d.pressure[2][midIdx][2] - b3d.suction[2][midIdx][2]
+);
+check("buildBlade3D |pressure-suction|", dp, fanT.blade_thickness, 1.0);
+
+// ---------- (7) STEP 导出与校验 ----------
+const stepText = fc.generateStep(fanT, b3d);
+const stepVal = fc.validateStep(stepText);
+if (stepVal.ok) {
+  passed++;
+  console.log("PASS generateStep.validateStep: ok");
+} else {
+  failures++;
+  console.error("FAIL generateStep.validateStep: " + stepVal.errors.join("；"));
+}
+function countIn(text, needle) {
+  return (text.match(new RegExp(needle, "g")) || []).length;
+}
+check("STEP B_SPLINE_SURFACE_WITH_KNOTS", countIn(stepText, "B_SPLINE_SURFACE_WITH_KNOTS"), 6, 0);
+check("STEP ADVANCED_FACE", countIn(stepText, "ADVANCED_FACE"), 6, 0);
+check("STEP EDGE_CURVE", countIn(stepText, "EDGE_CURVE"), 12, 0);
+
+// ---------- (8) STL 导出 ----------
+const stlText = fc.generateSTL(fanT, b3d, true);
+const facetCount = countIn(stlText, "facet normal");
+if (facetCount > 0) {
+  passed++;
+  console.log(`PASS generateSTL facet 数>0: ${facetCount} 个 facet`);
+} else {
+  failures++;
+  console.error("FAIL generateSTL facet 数>0: 0 个 facet");
+}
+
 // ---------- 附加信息：完整 evaluate() 交叉验证 ----------
 const full = fc.evaluate(fan, op);
 console.log(`\n[info] evaluate() 默认: total_pressure=${full.total_pressure.toFixed(2)} Pa, ` +
