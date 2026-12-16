@@ -23,6 +23,7 @@ STEP 以 SI_UNIT(.MILLI.,.METRE.) 声明毫米。
 from __future__ import annotations
 
 import math
+import os
 from collections import defaultdict
 from typing import Dict, List, Optional, Tuple
 
@@ -32,6 +33,13 @@ from .core import FanSpec, Blade3D
 
 _MM = 1000.0
 _TOL_DEC = 6  # 顶点去重时的小数位（毫米）
+
+
+def _ensure_dir(filename: str) -> None:
+    """确保目标文件的父目录存在（不存在则创建）。"""
+    d = os.path.dirname(os.path.abspath(filename))
+    if d:
+        os.makedirs(d, exist_ok=True)
 
 
 # ---------------------------------------------------------------------------
@@ -138,6 +146,7 @@ def build_mesh(blade3d: Blade3D) -> Tuple[np.ndarray, np.ndarray]:
 def export_stl(fan: FanSpec, blade3d: Blade3D, filename: str,
                binary: bool = False) -> str:
     """导出 STL（单位毫米）。binary=False 输出 ASCII STL（更易检查）。"""
+    _ensure_dir(filename)
     verts, faces = build_mesh(blade3d)
     verts_mm = verts * _MM
 
@@ -283,6 +292,7 @@ def _step_context(w: _StepWriter) -> int:
 
 def export_step(fan: FanSpec, blade3d: Blade3D, filename: str) -> str:
     """导出 STEP（AP214 OPEN_SHELL，单位毫米）。"""
+    _ensure_dir(filename)
     grids = face_grids(blade3d)
 
     w = _StepWriter()
@@ -392,6 +402,76 @@ def export_fan_stl(fan: FanSpec, filename: str, n_span: int = 5,
     return export_stl(fan, b3d, filename, binary=binary)
 
 
+# ---------------------------------------------------------------------------
+# CSV 导出（Excel 友好，utf-8-sig）
+# ---------------------------------------------------------------------------
+def _fmt_row(vals) -> str:
+    """把一行数值串成逗号分隔字符串（.9g 足够精确到纳米级）。"""
+    return ",".join(format(float(v), ".9g") for v in vals)
+
+
+def _csv_param_block(fan: FanSpec) -> str:
+    """叶型参数块（长度 m、角度 deg、其它无量纲）。"""
+    rows = [
+        ("D2", fan.outer_diameter, "m"),
+        ("D1", fan.inner_diameter, "m"),
+        ("blade_width", fan.blade_width, "m"),
+        ("blade_count", fan.blade_count, "-"),
+        ("inlet_angle", fan.inlet_angle, "deg"),
+        ("outlet_angle", fan.outlet_angle, "deg"),
+        ("blade_thickness", fan.blade_thickness, "m"),
+        ("curve_type", fan.curve_type, "-"),
+        ("twist_angle", fan.twist_angle, "deg"),
+    ]
+    lines = ["# ===== 叶型参数 (SI) =====", "name,value,unit"]
+    for name, val, unit in rows:
+        v = val if isinstance(val, str) else format(float(val), ".9g")
+        lines.append(f"{name},{v},{unit}")
+    return "\n".join(lines)
+
+
+def _csv_point_cloud_block(blade3d: Blade3D) -> str:
+    """三块点云：中弧面 / 压力面 / 吸力面，每块带 x,y,z 表头（单位 m）。"""
+
+    def block(title: str, arr: np.ndarray) -> str:
+        lines = [f"# {title} (x,y,z 单位 m)", "x,y,z"]
+        lines += [_fmt_row(p) for p in np.asarray(arr, dtype=float).reshape(-1, 3)]
+        return "\n".join(lines)
+
+    return "\n\n".join([
+        block("===== 中弧面 camber point cloud =====", blade3d.camber),
+        block("===== 压力面 pressure point cloud =====", blade3d.pressure),
+        block("===== 吸力面 suction point cloud =====", blade3d.suction),
+    ])
+
+
+def export_blade3d_csv(blade3d: Blade3D, filename: str) -> str:
+    """由 Blade3D 直接写出 3D 点云 CSV（中弧面 + 压力面 + 吸力面，单位 m）。"""
+    _ensure_dir(filename)
+    text = ("# centrifugal fan blade 3D point clouds (units: m)\n"
+            + _csv_point_cloud_block(blade3d) + "\n")
+    with open(filename, "w", encoding="utf-8-sig", newline="") as f:
+        f.write(text)
+    return filename
+
+
+def export_csv(fan: FanSpec, filename: str, n_span: int = 5,
+               n_points: int = 81) -> str:
+    """导出叶片参数 + 3D 点云 CSV（表头 + 三块数据，逗号分隔，utf-8-sig）。
+
+    ①叶型参数（D2/D1/叶宽/Z/β1/β2/厚度/型线/扭转角）；
+    ②中弧面 3D 点云（x,y,z 单位 m）；
+    ③压力面 / 吸力面点云（各带列 x,y,z 单位 m）。
+    """
+    _ensure_dir(filename)
+    from .geometry import build_blade_3d
+    b3d = build_blade_3d(fan, n_span=n_span, n_points=n_points)
+    text = _csv_param_block(fan) + "\n\n" + _csv_point_cloud_block(b3d) + "\n"
+    with open(filename, "w", encoding="utf-8-sig", newline="") as f:
+        f.write(text)
+    return filename
+
+
 def validate_step(text: str) -> Tuple[bool, List[str]]:
     """STEP 结构校验：头尾、实体定义、引用解析、括号平衡。"""
     import re
@@ -418,7 +498,9 @@ def validate_step(text: str) -> Tuple[bool, List[str]]:
 
 __all__ = [
     "face_grids", "build_mesh", "export_stl", "export_step",
-    "export_fan_step", "export_fan_stl", "validate_step",
+    "export_fan_step", "export_fan_stl",
+    "export_csv", "export_blade3d_csv",
+    "validate_step",
 ]
 
 

@@ -70,6 +70,10 @@ def build_parser() -> argparse.ArgumentParser:
                    help="导出单叶片 STEP 文件（.stp/.step，相对路径解析到项目根目录）")
     p.add_argument("--export-stl", type=str, default=None,
                    help="导出单叶片 STL 文件（.stl，相对路径解析到项目根目录）")
+    p.add_argument("--export-csv", type=str, default=None,
+                   help="导出叶型参数+3D点云 CSV 文件（.csv，相对路径解析到项目根目录）")
+    p.add_argument("--export-openfoam", type=str, default=None,
+                   help="导出 OpenFOAM 案例目录（相对路径解析到项目根目录）")
     return p
 
 
@@ -241,24 +245,35 @@ def run_design(args) -> int:
         summary["performance"] = {"status": "error", "error": str(e)}
         print(f"[错误] 性能评估失败：{e}", file=sys.stderr)
 
-    # —— 3D 叶型导出 STEP/STL ——
+    # —— 3D 叶型导出 STEP/STL/CSV/OpenFOAM ——
     exported: dict = {}
-    if args.export_step or args.export_stl:
+    if args.export_step or args.export_stl or args.export_csv or args.export_openfoam:
         try:
-            from fan.geometry import build_blade_3d
-            from fan.step_export import export_step, export_stl
-            b3d = build_blade_3d(fan, n_span=9, n_points=101)
-            if args.export_step:
-                p_step = resolve_report(args.export_step)
-                export_step(fan, b3d, p_step)
-                exported["step"] = p_step
-            if args.export_stl:
-                p_stl = resolve_report(args.export_stl)
-                export_stl(fan, b3d, p_stl)
-                exported["stl"] = p_stl
+            if args.export_step or args.export_stl:
+                from fan.geometry import build_blade_3d
+                from fan.step_export import export_step, export_stl
+                b3d = build_blade_3d(fan, n_span=9, n_points=101)
+                if args.export_step:
+                    p_step = resolve_report(args.export_step)
+                    export_step(fan, b3d, p_step)
+                    exported["step"] = p_step
+                if args.export_stl:
+                    p_stl = resolve_report(args.export_stl)
+                    export_stl(fan, b3d, p_stl)
+                    exported["stl"] = p_stl
+            if args.export_csv:
+                from fan.step_export import export_csv
+                p_csv = resolve_report(args.export_csv)
+                export_csv(fan, p_csv)
+                exported["csv"] = p_csv
+            if args.export_openfoam:
+                from fan.cfd_export import export_openfoam_case
+                d_case = resolve_report(args.export_openfoam)
+                export_openfoam_case(fan, d_case)
+                exported["openfoam"] = d_case
         except Exception as e:
             exported["error"] = str(e)
-            print(f"[错误] 3D 叶型导出失败：{e}", file=sys.stderr)
+            print(f"[错误] 导出失败：{e}", file=sys.stderr)
     summary["exported"] = exported
 
     # —— 组装报告 ——
@@ -278,6 +293,10 @@ def run_design(args) -> int:
         print(f"[导出 STEP] {exported['step']}")
     if exported.get("stl"):
         print(f"[导出 STL ] {exported['stl']}")
+    if exported.get("csv"):
+        print(f"[导出 CSV ] {exported['csv']}")
+    if exported.get("openfoam"):
+        print(f"[导出 OF  ] {exported['openfoam']}")
     return 0
 
 

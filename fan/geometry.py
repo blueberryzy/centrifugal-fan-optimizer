@@ -43,6 +43,9 @@ __all__ = [
     "blade_angle_distribution",
     "chord_length",
     "solidity",
+    "build_volute",
+    "build_inlet",
+    "volute_metrics",
 ]
 
 
@@ -461,3 +464,101 @@ def solidity(fan: FanSpec) -> float:
     r2 = fan.outer_diameter / 2.0
     r_mid = 0.5 * (r1 + r2)
     return float(fan.blade_count) * chord_length(fan) / (2.0 * math.pi * r_mid)
+
+
+# ---------------------------------------------------------------------------
+# 蜗壳（对数螺旋外壁）与集流器（进风口钟形口）
+# ---------------------------------------------------------------------------
+_VOLUTE_TARGET_AREA_RATIO = 4.0    # 蜗壳出口/舌部面积比目标（落在 3~6 区间）
+_VOLUTE_SWEEP_RAD = 2.0 * math.pi  # 螺旋绕角 360°
+
+
+def _volute_params(fan: FanSpec):
+    """计算蜗壳对数螺旋的关键参数。
+
+    返回 (r0, r_end, theta_max, tan_alpha, alpha_deg, area_ratio)：
+    - r0        : 起始半径（舌部间隙外沿）r0 = D2/2 + cut_off_gap
+    - r_end     : 出口半径 r_end = D2/2 + area_ratio·cut_off_gap
+    - theta_max : 螺旋绕角（弧度）
+    - tan_alpha : 螺旋角 α 的正切，ln(r_end/r0)/theta_max
+    - alpha_deg : 扩张角（度）
+    - area_ratio: 面积比 A_exit/A_throat = (r_end - D2/2)/cut_off_gap
+    """
+    r2 = fan.outer_diameter / 2.0
+    gap = max(float(fan.cut_off_gap), 1e-9)
+    r0 = r2 + gap
+    r_end = r2 + _VOLUTE_TARGET_AREA_RATIO * gap
+    theta_max = _VOLUTE_SWEEP_RAD
+    tan_alpha = math.log(r_end / r0) / theta_max
+    alpha_deg = math.degrees(math.atan(tan_alpha))
+    area_ratio = (r_end - r2) / gap
+    return r0, r_end, theta_max, tan_alpha, alpha_deg, area_ratio
+
+
+def build_volute(fan: FanSpec, n_points: int = 240) -> dict:
+    """生成蜗壳对数螺旋外壁型线（离散坐标）。
+
+    型线：r(θ) = r0·exp(θ·tan α)，θ 从舌部(0°) 绕 360°；r0 = D2/2 + cut_off_gap。
+    螺旋角 α 由目标面积比 4（落在 3~6 区间）反解，使蜗壳在 360° 内扩张到合理出口面积。
+
+    返回 dict：
+        points           : (N,2) 蜗壳外壁型线点（对数螺旋）
+        cutoff           : (2,)  舌部点坐标（位于 θ=0，即 +x 轴）
+        r_start          : 起始半径 r0 [m]
+        r_end            : 出口半径 [m]
+        tongue_angle_deg : 舌部位置角 [deg]（0°，即 +x 轴）
+        area_ratio       : 面积比 A_exit/A_throat
+    """
+    n = max(int(n_points), 3)
+    r0, r_end, theta_max, tan_alpha, _alpha_deg, area_ratio = _volute_params(fan)
+    theta = np.linspace(0.0, theta_max, n)
+    r = r0 * np.exp(theta * tan_alpha)
+    points = np.column_stack([r * np.cos(theta), r * np.sin(theta)])
+    cutoff = np.array([r0, 0.0], dtype=float)
+    return {
+        "points": points,
+        "cutoff": cutoff,
+        "r_start": float(r0),
+        "r_end": float(r_end),
+        "tongue_angle_deg": 0.0,
+        "area_ratio": float(area_ratio),
+    }
+
+
+def build_inlet(fan: FanSpec, n_points: int = 80) -> dict:
+    """生成进风口/集流器钟形口轮廓（轴向剖面）。
+
+    入口（喉口）半径 = D1/2，钟形口外缘半径略大于叶轮内径（1.2×喉口半径），
+    用四分之一圆弧作为渐缩（沿气流方向收敛）过渡段。
+
+    返回 dict：
+        curve   : (N,2) 轴向剖面点 (r, z)，z 从 0（喉口/叶轮侧）到 z_len（钟形口外缘）
+        r_in    : 喉口半径 [m]
+        r_mouth : 钟形口外缘半径 [m]
+        z_len   : 钟形口轴向长度 [m]
+    """
+    n = max(int(n_points), 3)
+    r_in = fan.inner_diameter / 2.0
+    R = 0.2 * r_in  # 钟形口圆角半径
+    r_mouth = r_in + R
+    phi = np.linspace(0.0, math.pi / 2.0, n)
+    r = r_in + R * (1.0 - np.cos(phi))
+    z = R * np.sin(phi)
+    curve = np.column_stack([r, z])
+    return {"curve": curve, "r_in": float(r_in), "r_mouth": float(r_mouth), "z_len": float(R)}
+
+
+def volute_metrics(fan: FanSpec) -> dict:
+    """返回蜗壳关键量：扩张角、面积比、舌部半径、出口面积（供 UI/报告展示）。"""
+    r0, r_end, _theta_max, _tan_alpha, alpha_deg, area_ratio = _volute_params(fan)
+    r2 = fan.outer_diameter / 2.0
+    gap = max(float(fan.cut_off_gap), 1e-9)
+    return {
+        "expansion_angle_deg": float(alpha_deg),
+        "area_ratio": float(area_ratio),
+        "tongue_radius": float(r0),
+        "exit_area": float(fan.volute_width * (r_end - r2)),
+        "throat_area": float(fan.volute_width * gap),
+        "r_start": float(r0),
+        "r_end": float(r_end),
+    }

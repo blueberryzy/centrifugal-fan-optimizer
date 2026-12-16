@@ -203,14 +203,15 @@ def _tab_blade(params: dict):
     else:
         st.warning("叶型 SVG 不可用（fan.viz.blade_svg 未安装或尚未就绪）。")
 
-    st.subheader("3D 叶型导出（STEP / STL）")
+    st.subheader("3D 叶型导出（STEP / STL / CSV）")
     try:
         step_data = views.export_blade_surfaces(params, kind="step")
         stl_data = views.export_blade_surfaces(params, kind="stl")
+        csv_data = views.export_blade_surfaces(params, kind="csv")
     except Exception as e:
-        step_data = stl_data = None
+        step_data = stl_data = csv_data = None
         st.error(f"3D 导出生成失败：{e}")
-    c1, c2 = st.columns(2)
+    c1, c2, c3 = st.columns(3)
     with c1:
         if step_data is not None:
             st.download_button("⬇ 下载 STEP (.stp)", data=step_data,
@@ -219,6 +220,10 @@ def _tab_blade(params: dict):
         if stl_data is not None:
             st.download_button("⬇ 下载 STL (.stl)", data=stl_data,
                                file_name="fan_blade.stl", mime="model/stl")
+    with c3:
+        if csv_data is not None:
+            st.download_button("⬇ 下载 CSV (.csv)", data=csv_data,
+                               file_name="fan_blade.csv", mime="text/csv")
 
 
 # ---------------------------------------------------------------------------

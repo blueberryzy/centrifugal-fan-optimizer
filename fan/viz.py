@@ -376,6 +376,118 @@ def blade_svg(fan: FanSpec, blade: Optional[BladeCurve] = None,
 
 
 # ---------------------------------------------------------------------------
+# 2. 蜗壳与叶轮
+# ---------------------------------------------------------------------------
+def volute_svg(fan: FanSpec, impeller_blades: bool = True,
+               title: str = "蜗壳与叶轮") -> str:
+    """绘制内圆、外圆、全部叶片、蜗壳对数螺旋外壁、舌部点与进风口（钟形口）外圆。
+
+    等比例坐标映射，深色背景 + 浅色线条，与 blade_svg 风格一致。
+    返回：可直接嵌入 HTML 的 SVG 字符串（viewBox 0 0 560 620）。
+
+    参数
+    ----
+    fan             : FanSpec 叶轮几何
+    impeller_blades : 是否叠加绘制全部叶片
+    title           : 图表标题
+    """
+    r_inner = float(fan.inner_diameter) / 2.0
+    r_outer = float(fan.outer_diameter) / 2.0
+
+    volute = None
+    inlet = None
+    try:
+        from .geometry import build_volute, build_inlet  # type: ignore
+        volute = build_volute(fan)
+        inlet = build_inlet(fan)
+    except Exception:
+        volute = None
+        inlet = None
+
+    if volute is not None:
+        spiral = _as_xy(volute.get("points"))
+        r_end = float(volute.get("r_end") or (r_outer + float(fan.cut_off_gap)))
+        carr = np.asarray(volute.get("cutoff"), dtype=float).reshape(-1, 2) \
+            if volute.get("cutoff") is not None else None
+        cutoff = carr
+    else:
+        gap = float(fan.cut_off_gap)
+        rr = r_outer + gap
+        th = np.linspace(0.0, 2.0 * math.pi, 240)
+        spiral = np.column_stack([rr * np.cos(th), rr * np.sin(th)])
+        r_end = rr + 0.018
+        cutoff = np.array([[rr, 0.0]])
+
+    r_mouth = float(inlet.get("r_mouth")) if inlet is not None else r_inner * 1.2
+
+    limit = max(r_end, r_mouth, r_outer, r_inner) * 1.15
+    if limit <= 0:
+        limit = 0.1
+    cx = 280.0
+    cy = 326.0
+    scale = 252.0 / limit
+
+    def X(x):
+        return cx + float(x) * scale
+
+    def Y(y):
+        return cy - float(y) * scale
+
+    parts: List[str] = []
+    parts.append(f'<rect x="0" y="0" width="560" height="620" fill="{_BG}"/>')
+    parts.append(f'<text x="280" y="30" fill="{_TEXT}" font-size="18" font-weight="600" '
+                 f'text-anchor="middle">{_esc(title)}</text>')
+
+    # 蜗壳螺旋线（背景层）
+    if spiral is not None:
+        parts.append(_svg_polyline(spiral, X, Y, _AMBER, width=2.6))
+
+    # 叶片吸/压力面 + 中弧线
+    if impeller_blades:
+        for b in get_blades(fan):
+            mid = b.get("mid")
+            suction = b.get("suction")
+            pressure = b.get("pressure")
+            if suction is not None and pressure is not None:
+                poly = np.vstack([suction, pressure[::-1], suction[:1]])
+                parts.append(_svg_polygon(poly, X, Y, _BLUE, 0.28, stroke=_BLUE, stroke_width=0.7))
+            if mid is not None:
+                parts.append(_svg_polyline(mid, X, Y, _CYAN, width=2.0, opacity=0.95))
+
+    # 进风口（钟形口）外圆
+    parts.append(f'<circle cx="{cx:.2f}" cy="{cy:.2f}" r="{r_mouth * scale:.2f}" '
+                 f'fill="none" stroke="{_GREEN}" stroke-width="1.8" '
+                 f'stroke-dasharray="6,4" stroke-opacity="0.9"/>')
+
+    # 外圆、内圆
+    parts.append(f'<circle cx="{cx:.2f}" cy="{cy:.2f}" r="{r_outer * scale:.2f}" '
+                 f'fill="none" stroke="{_SILVER}" stroke-width="2"/>')
+    parts.append(f'<circle cx="{cx:.2f}" cy="{cy:.2f}" r="{r_inner * scale:.2f}" '
+                 f'fill="none" stroke="{_STEEL}" stroke-width="1.5"/>')
+
+    # 舌部点标记
+    if cutoff is not None and len(cutoff) >= 1:
+        px, py = float(cutoff[0, 0]), float(cutoff[0, 1])
+        parts.append(f'<circle cx="{X(px):.2f}" cy="{Y(py):.2f}" r="5" fill="{_RED}" '
+                     f'stroke="{_BG}" stroke-width="1.2"/>')
+        parts.append(f'<text x="{X(px) + 10:.2f}" y="{Y(py) - 8:.2f}" fill="{_RED}" '
+                     f'font-size="12">{_esc("舌部")}</text>')
+
+    # 图例
+    ly = 84.0
+    parts.append(_legend_item(400, ly, _AMBER, "蜗壳螺旋线", "line")); ly += 22
+    parts.append(_legend_item(400, ly, _CYAN, "叶片中弧线", "line")); ly += 22
+    parts.append(_legend_item(400, ly, _BLUE, "吸力/压力面", "fill")); ly += 22
+    parts.append(_legend_item(400, ly, _SILVER, "外圆", "line")); ly += 22
+    parts.append(_legend_item(400, ly, _STEEL, "内圆", "line")); ly += 22
+    parts.append(_legend_item(400, ly, _GREEN, "进风口圆", "dash")); ly += 22
+    parts.append(_legend_item(400, ly, _RED, "舌部点", "fill"))
+
+    return ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 560 620" '
+            'role="img" aria-label="' + _esc(title) + '">' + "".join(parts) + "</svg>")
+
+
+# ---------------------------------------------------------------------------
 # 笛卡尔图表公共部分（网格、坐标轴、刻度、标签）：pareto / curve 共用
 # ---------------------------------------------------------------------------
 def _cartesian_head(xlim, ylim, title, x_label, y_label,
@@ -657,6 +769,7 @@ def page_html(title: str, *svg_or_html: str) -> str:
 
 __all__ = [
     "blade_svg",
+    "volute_svg",
     "pareto_svg",
     "curve_svg",
     "page_html",

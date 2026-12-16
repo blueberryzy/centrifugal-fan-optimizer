@@ -681,6 +681,38 @@
     return lines.join("\n") + "\n";
   }
 
+  function generateCSV(fan, blade3d) {
+    var L = [];
+    L.push("kind,name,value,unit");
+    var params = [
+      ["param", "outer_diameter", fan.outer_diameter, "m"],
+      ["param", "inner_diameter", fan.inner_diameter, "m"],
+      ["param", "blade_width", fan.blade_width, "m"],
+      ["param", "blade_count", fan.blade_count, ""],
+      ["param", "inlet_angle", fan.inlet_angle, "deg"],
+      ["param", "outlet_angle", fan.outlet_angle, "deg"],
+      ["param", "blade_thickness", fan.blade_thickness, "m"],
+      ["param", "curve_type", fan.curve_type, ""],
+      ["param", "twist_angle", fan.twist_angle, "deg"],
+      ["param", "volute_width", fan.volute_width, "m"],
+      ["param", "cut_off_gap", fan.cut_off_gap, "m"]
+    ];
+    for (var i = 0; i < params.length; i++) L.push(params[i].join(","));
+    L.push("");
+    L.push("surface,span,chord,x,y,z");
+    var sects = [["camber", blade3d.camber], ["pressure", blade3d.pressure], ["suction", blade3d.suction]];
+    for (var s = 0; s < sects.length; s++) {
+      var nm = sects[s][0], arr = sects[s][1];
+      for (var i = 0; i < arr.length; i++) {
+        for (var j = 0; j < arr[i].length; j++) {
+          var p = arr[i][j];
+          L.push(nm + "," + i + "," + j + "," + _fmtG(p[0], 9) + "," + _fmtG(p[1], 9) + "," + _fmtG(p[2], 9));
+        }
+      }
+    }
+    return "\ufeff" + L.join("\n") + "\n";
+  }
+
   function _knots1(k) {
     var a = [];
     for (var i = 0; i < k; i++) a.push(i);
@@ -1676,9 +1708,9 @@
   /* ==========================================================================
    * 7. SVG 可视化（viz.py，风格对齐）
    * ========================================================================== */
-  var _BG = "#0f172a", _GRID = "#334155", _AXIS = "#475569", _TEXT = "#e2e8f0",
-      _MUTED = "#94a3b8", _CYAN = "#22d3ee", _BLUE = "#60a5fa", _PINK = "#f472b6",
-      _GREEN = "#4ade80", _AMBER = "#fbbf24", _RED = "#f87171", _VIOLET = "#c084fc",
+  var _BG = "#ffffff", _GRID = "#e5e9f0", _AXIS = "#cbd5e1", _TEXT = "#1e293b",
+      _MUTED = "#94a3b8", _CYAN = "#0ea5e9", _BLUE = "#6366f1", _PINK = "#ec4899",
+      _GREEN = "#10b981", _AMBER = "#f59e0b", _RED = "#ef4444", _VIOLET = "#8b5cf6",
       _STEEL = "#64748b", _SILVER = "#cbd5e1";
   var _CURVE_COLORS = [_CYAN, _PINK, _GREEN, _AMBER, _RED, _VIOLET, _BLUE];
 
@@ -1951,12 +1983,12 @@
     return '<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8">' +
       '<meta name="viewport" content="width=device-width, initial-scale=1">' +
       '<title>' + _esc(title) + '</title><style>' +
-      ':root{color-scheme:dark;--bg:#0b1220;--panel:#111827;--border:#1f2937;--text:#e2e8f0;--muted:#94a3b8}' +
+      ':root{color-scheme:light;--bg:#f3f6fa;--panel:#ffffff;--border:#e4e9f2;--text:#1e293b;--muted:#64748b}' +
       '*{box-sizing:border-box}body{margin:0;padding:24px;background:var(--bg);color:var(--text);font-family:-apple-system,"Segoe UI","PingFang SC","Microsoft YaHei",Roboto,sans-serif}' +
       '.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(420px,1fr));gap:20px}' +
       '.card{background:var(--panel);border:1px solid var(--border);border-radius:12px;padding:16px;overflow-x:auto}' +
       'figure.card{margin:0}svg{width:100%;height:auto;display:block}' +
-      'table{border-collapse:collapse;width:100%;font-size:13px}th,td{border:1px solid var(--border);padding:6px 10px;text-align:left}th{color:var(--muted);background:#0f172a}' +
+      'table{border-collapse:collapse;width:100%;font-size:13px}th,td{border:1px solid var(--border);padding:6px 10px;text-align:left}th{color:var(--muted);background:#f1f5f9}' +
       '</style></head><body><header><h1>' + _esc(title) + '</h1></header><div class="cards">' + body + "</div></body></html>";
   }
 
@@ -1982,6 +2014,7 @@
     // STEP / STL
     faceGrids: faceGrids, buildMesh: buildMesh,
     generateStep: generateStep, generateSTL: generateSTL, validateStep: validateStep,
+    generateCSV: generateCSV,
     // 气动
     predictAero: predictAero, perfCurve: perfCurve,
     // 声学

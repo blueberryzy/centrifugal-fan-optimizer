@@ -29,6 +29,13 @@ from .core import (
 # 避免把"恰好压在静压边界上的最优风量解"误判为不可行。
 _FEAS_TOL = 1e-6
 
+# 强化学习（REINFORCE）超参数默认值。
+_RL_MU_INIT = 0.5        # 策略均值 μ 初始（归一化空间中心）
+_RL_SIGMA_INIT = 0.2     # 策略标准差 σ 初始
+_RL_SIGMA_MIN = 0.05     # σ 下限，避免过早收敛 / 数值奇异
+_RL_SIGMA_MAX = 0.5      # σ 上限，避免方差发散导致探索失控
+_RL_PENALTY = 10.0       # 约束违反惩罚系数 λ（奖励 = Σw·norm(f) − λ·cv）
+
 
 # ---------------------------------------------------------------------------
 # 变量解码
@@ -542,6 +549,68 @@ class RBFModel:
 # ---------------------------------------------------------------------------
 # 便捷函数：把真实物理评估接入 NSGA-II（同转速、同噪音下风量最大化）
 # ---------------------------------------------------------------------------
+def _constraints_for_op(op, problem: ProblemSpec) -> List[Constraint]:
+    """组装约束（覆盖占位阈值，仅复用其结构）。
+
+    阈值覆盖：static_pressure -> op.design_pressure；
+    sound_pressure_level_1m -> op.max_sound_level（None 则忽略该约束）；
+    op.min_efficiency 非 None 时追加 efficiency >= min_efficiency。
+    """
+    from dataclasses import replace
+
+    constraints: List[Constraint] = []
+    for c in problem.constraints:
+        if c.key == "static_pressure":
+            thresh = float(op.design_pressure)
+        elif c.key == "sound_pressure_level_1m":
+            if op.max_sound_level is None:
+                continue  # 不约束噪音
+            thresh = float(op.max_sound_level)
+        else:
+            thresh = float(c.threshold)
+        constraints.append(replace(c, threshold=thresh))
+    if op.min_efficiency is not None:
+        constraints.append(Constraint(
+            "efficiency", float(op.min_efficiency), ">=", "效率≥最低效率"))
+    return constraints
+
+
+def _make_true_eval(base_fan, op, problem: ProblemSpec):
+    """构造真实评估函数 true_eval(x_norm) -> (objectives, cv)。
+
+    封装逻辑（NSGA-II 与 REINFORCE 共用，保证语义一致）：
+    1) base_fan.from_vector(decode_vector(x_norm)) 解码为 fan；
+    2) fan.performance.delivered_capacity(fan, op) 扫描流量求最大可送达 Q*；
+       - 几何非法 / 不可行：objectives=全零向量（最差）、cv=10.0（异常给 +inf）；
+       - 可行：objectives[i] = problem.objectives[i].sens(metrics[key])（越大越优）；
+    3) cv 用 fan.performance.violation(metrics, 覆盖阈值后的约束) 计算。
+    """
+    from . import performance as performance_module
+
+    variables = problem.variables
+    n_obj = len(problem.objectives)
+    constraints = _constraints_for_op(op, problem)
+
+    def true_eval(x_norm: np.ndarray):
+        x = decode_vector(np.asarray(x_norm, dtype=float), variables)
+        fan = base_fan.from_vector(x, variables)
+        if len(fan.validate()) > 0:
+            return np.zeros(n_obj), 10.0
+        try:
+            _q_star, metrics, feasible = performance_module.delivered_capacity(fan, op)
+        except Exception:
+            return np.zeros(n_obj), float("inf")
+        if metrics is None or not feasible:
+            return np.zeros(n_obj), 10.0
+        objectives = np.array(
+            [o.sens(float(metrics.get(o.key, 0.0))) for o in problem.objectives],
+            dtype=float)
+        cv, _ = performance_module.violation(metrics, constraints)
+        return objectives, float(cv)
+
+    return true_eval
+
+
 def run_optimization(base_fan, op, problem: ProblemSpec,
                      pop_size: int = 80, generations: int = 80,
                      use_surrogate: bool = False, seed: int = 0,
@@ -574,45 +643,8 @@ def run_optimization(base_fan, op, problem: ProblemSpec,
     sound_pressure_level_1m -> op.max_sound_level（None 则忽略）；
     op.min_efficiency 非 None 时追加 efficiency >= min_efficiency。
     """
-    from dataclasses import replace
-
-    from . import performance as performance_module
-
-    variables = problem.variables
     n_obj = len(problem.objectives)
-
-    # 组装约束（覆盖占位阈值，仅用其结构）
-    constraints: List[Constraint] = []
-    for c in problem.constraints:
-        if c.key == "static_pressure":
-            thresh = float(op.design_pressure)
-        elif c.key == "sound_pressure_level_1m":
-            if op.max_sound_level is None:
-                continue  # 不约束噪音
-            thresh = float(op.max_sound_level)
-        else:
-            thresh = float(c.threshold)
-        constraints.append(replace(c, threshold=thresh))
-    if op.min_efficiency is not None:
-        constraints.append(Constraint(
-            "efficiency", float(op.min_efficiency), ">=", "效率≥最低效率"))
-
-    def true_eval(x_norm: np.ndarray):
-        x = decode_vector(np.asarray(x_norm, dtype=float), variables)
-        fan = base_fan.from_vector(x, variables)
-        if len(fan.validate()) > 0:
-            return np.zeros(n_obj), 10.0
-        try:
-            q_star, metrics, feasible = performance_module.delivered_capacity(fan, op)
-        except Exception:
-            return np.zeros(n_obj), float("inf")
-        if metrics is None or not feasible:
-            return np.zeros(n_obj), 10.0
-        objectives = np.array(
-            [o.sens(float(metrics.get(o.key, 0.0))) for o in problem.objectives],
-            dtype=float)
-        cv, _ = performance_module.violation(metrics, constraints)
-        return objectives, float(cv)
+    true_eval = _make_true_eval(base_fan, op, problem)
 
     cache = {}
 
@@ -683,6 +715,169 @@ def run_optimization(base_fan, op, problem: ProblemSpec,
     return opt.run(eval_fn, generations=generations, callback=progress)
 
 
+# ---------------------------------------------------------------------------
+# 强化学习优化器：REINFORCE 策略梯度（与 NSGA-II 并列）
+# ---------------------------------------------------------------------------
+def _rl_rewards(objectives: np.ndarray, cv: np.ndarray,
+                weights: np.ndarray) -> np.ndarray:
+    """把一代种群的目标向量与约束违反量折算为标量奖励。
+
+    奖励 r = Σ_j w_j·norm(f_j) − λ·cv：
+    - norm 用当前代种群的 min-max 归一化（目标统一为"越大越优"的 sens 方向）；
+      某目标列跨度为 0 时该列归一化为 0；非有限目标值（NaN/-inf）压到极低有限值，
+      避免 min-max 产生 NaN。
+    - cv 为约束总违反量（可行 0），乘惩罚系数 λ；cv 为 +inf 时压到极大有限值。
+    """
+    obj = np.asarray(objectives, dtype=float)
+    obj_safe = np.where(np.isfinite(obj), obj, -1e12)
+    mins = obj_safe.min(axis=0)
+    spans = obj_safe.max(axis=0) - mins
+    norm = np.divide(
+        obj_safe - mins, spans,
+        out=np.zeros_like(obj_safe), where=spans > 0.0,
+    )
+    norm = np.clip(norm, 0.0, 1.0)
+    cvv = np.asarray(cv, dtype=float)
+    penalty = _RL_PENALTY * np.where(np.isfinite(cvv), cvv, 1e6)
+    return (norm @ weights) - penalty
+
+
+def run_rl_optimization(base_fan, op, problem: ProblemSpec,
+                        pop_size: int = 24, generations: int = 80,
+                        lr: float = 0.08, seed: int = 0,
+                        verbose: bool = True) -> OptimizationResult:
+    """用 REINFORCE 策略梯度做单目标（标量化）优化，与 NSGA-II 并列。
+
+    算法（连续动作空间 = 归一化设计向量 x ∈ [0,1]^d）：
+    - 策略为多元高斯 N(μ, diag(σ²))，μ 初始 0.5、σ 初始 0.2；
+    - 每代采样 pop_size 个候选 x（clip 到 [0,1]，int 变量解码同 decode_vector 四舍五入）；
+    - 对每个候选沿用与 ``run_optimization`` 相同的真实评估封装
+      （delivered_capacity -> sens 方向目标；不可行给最差目标并与 cv 挂钩）；
+    - 标量奖励 r = Σ w_i·norm(f_i) − λ·cv：权重 w 均等（各 1/n_obj）、
+      norm 用当前代种群 min-max 归一化、cv 乘 λ（默认 10）；
+    - REINFORCE 更新：baseline = 本代平均奖励，advantage = r − baseline（再按本代
+      标准差归一化以稳定学习率），
+        Δμ = lr·mean_i[ a_i·(x_i−μ)/σ² ]
+        Δσ = lr·mean_i[ a_i·((x_i−μ)²−σ²)/σ³ ]
+      μ clip 回 [0,1]，σ 加下限 0.05（上限 0.5）避免过早收敛 / 发散；
+    - 每一代记录最优个体；结束时返回 OptimizationResult：
+      population_x 存全部历史个体（实际变量空间），objectives 存 sens 方向目标，
+      pareto_indices 用全体历史的非支配排序结果。
+
+    参数
+    ----
+    base_fan    : FanSpec 基准几何（from_vector 的模板）
+    op          : OperatingPoint 工况（design_pressure / max_sound_level / min_efficiency）
+    problem     : ProblemSpec 变量/目标/约束定义
+    pop_size    : 每代采样候选数
+    generations : 迭代代数
+    lr          : 学习率
+    seed        : 随机种子
+    verbose     : 是否每 20 代打印进度
+    """
+    variables = problem.variables
+    n_obj = len(problem.objectives)
+    d = len(variables)
+    if d == 0:
+        raise ValueError("problem 至少需要一个变量")
+    if n_obj == 0:
+        raise ValueError("problem 至少需要一个目标（用于构造标量奖励）")
+
+    rng = np.random.default_rng(seed)
+    true_eval = _make_true_eval(base_fan, op, problem)
+
+    # 等权：每个目标贡献 1/n_obj，使可行个体的奖励落在 [0,1] 区间。
+    weights = np.full(n_obj, 1.0 / n_obj, dtype=float)
+
+    mu = np.full(d, _RL_MU_INIT, dtype=float)
+    sigma = np.full(d, _RL_SIGMA_INIT, dtype=float)
+
+    all_x: List[np.ndarray] = []
+    all_obj: List[np.ndarray] = []
+    all_cv: List[float] = []
+    history: List[dict] = []
+
+    best_reward_so_far = -np.inf   # 历史累积最优奖励（单调不减，供学习曲线）
+    best_flow_so_far = -np.inf     # 历史累积最优可行风量（绝对值，单调不减）
+
+    for gen in range(int(generations)):
+        # 采样一代候选（clip 回 [0,1]）
+        X = np.clip(rng.normal(0.0, 1.0, (pop_size, d)) * sigma + mu, 0.0, 1.0)
+
+        pop_obj = np.empty((pop_size, n_obj), dtype=float)
+        pop_cv = np.empty(pop_size, dtype=float)
+        for i in range(pop_size):
+            raw_obj, raw_cv = true_eval(X[i])
+            obj = _sanitize_objective(raw_obj, n_obj)
+            cv = _sanitize_cv(raw_cv)
+            pop_obj[i] = obj
+            pop_cv[i] = cv
+            all_x.append(decode_vector(X[i], variables))
+            all_obj.append(obj)
+            all_cv.append(cv)
+
+        rewards = _rl_rewards(pop_obj, pop_cv, weights)
+        baseline = float(rewards.mean())
+        best_i = int(np.argmax(rewards))
+
+        gen_best_reward = float(rewards[best_i])
+        if gen_best_reward > best_reward_so_far:
+            best_reward_so_far = gen_best_reward
+
+        feas_mask = pop_cv <= _FEAS_TOL
+        if bool(feas_mask.any()):
+            gen_best_flow = float(np.max(pop_obj[feas_mask, 0]))
+            if gen_best_flow > best_flow_so_far:
+                best_flow_so_far = gen_best_flow
+
+        history.append({
+            "generation": int(gen),
+            "best_reward": gen_best_reward,                 # 每代最优奖励（代内 min-max）
+            "best_reward_so_far": float(best_reward_so_far),  # 历史最优奖励（单调不减）
+            "best_objectives": [float(v) for v in pop_obj[best_i]],  # 每代最优目标（sens 方向）
+            "best_flow": float(best_flow_so_far),           # 历史最优可行风量（单调不减）
+            "mean_reward": baseline,
+            "feasible_count": int(np.sum(feas_mask)),
+        })
+
+        if verbose and gen % 20 == 0:
+            print(f"[centrifugal-fan-optimizer] RL 代 {gen:3d} | "
+                  f"可行 {history[-1]['feasible_count']}/{pop_size} | "
+                  f"best_reward={history[-1]['best_reward']:.4f} | "
+                  f"σ_mean={float(sigma.mean()):.4f}")
+
+        # REINFORCE：advantage 零中心（baseline）后再按本代标准差归一化，稳定 lr。
+        adv = rewards - baseline
+        std = float(adv.std())
+        if std > 1e-8:
+            adv = adv / std
+        adv = np.clip(adv, -5.0, 5.0)
+
+        # 对数概率梯度（在更新前参数 (μ, σ) 处求值）
+        sig2 = sigma ** 2
+        grad_mu = (X - mu) / sig2                      # ∂logπ/∂μ = (x−μ)/σ²
+        grad_sigma = ((X - mu) ** 2 - sig2) / (sigma ** 3)  # ∂logπ/∂σ
+
+        a = adv[:, None]
+        mu = np.clip(mu + lr * np.mean(a * grad_mu, axis=0), 0.0, 1.0)
+        sigma = np.clip(sigma + lr * np.mean(a * grad_sigma, axis=0),
+                        _RL_SIGMA_MIN, _RL_SIGMA_MAX)
+
+    # 组装结果（复用 OptimizationResult，语义与 NSGA-II 一致）
+    AX = np.asarray(all_x, dtype=float)
+    AO = np.asarray(all_obj, dtype=float)
+    AC = np.asarray(all_cv, dtype=float)
+    pareto: List[int] = []
+    if AO.shape[0] > 0:
+        feas_all = AC <= _FEAS_TOL
+        scope = feas_all if bool(feas_all.any()) else np.ones(AO.shape[0], dtype=bool)
+        s_idx = np.nonzero(scope)[0]
+        fronts_all = non_dominated_sort(AO[s_idx])
+        if fronts_all:
+            pareto = [int(s_idx[i]) for i in np.asarray(fronts_all[0], dtype=int)]
+    return OptimizationResult(AX, AO, AC, pareto, history, problem)
+
+
 __all__ = [
     "decode_vector",
     "non_dominated_sort",
@@ -691,4 +886,5 @@ __all__ = [
     "NSGA2",
     "RBFModel",
     "run_optimization",
+    "run_rl_optimization",
 ]

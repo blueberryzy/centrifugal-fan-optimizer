@@ -6,10 +6,10 @@
 <title>离心风扇叶型设计与优化</title>
 <style>
   :root {
-    color-scheme: dark;
-    --bg: #0b1220; --panel: #111827; --border: #1f2937; --text: #e2e8f0;
-    --muted: #94a3b8; --accent: #22d3ee; --accent2: #60a5fa; --green: #4ade80;
-    --amber: #fbbf24; --red: #f87171;
+    color-scheme: light;
+    --bg: #f3f6fa; --panel: #ffffff; --border: #e4e9f2; --text: #1e293b;
+    --muted: #64748b; --accent: #0ea5e9; --accent2: #6366f1; --green: #10b981;
+    --amber: #f59e0b; --red: #ef4444;
   }
   * { box-sizing: border-box; }
   body {
@@ -30,7 +30,7 @@
   .field { margin-bottom: 8px; }
   .field label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 3px; }
   .field input, .field select {
-    width: 100%; background: #0f172a; color: var(--text); border: 1px solid var(--border);
+    width: 100%; background: #ffffff; color: var(--text); border: 1px solid var(--border);
     border-radius: 6px; padding: 6px 8px; font-size: 13px;
   }
   .field .unit { font-size: 11px; color: var(--muted); margin-left: 4px; }
@@ -42,22 +42,22 @@
     background: var(--panel); color: var(--muted); border: 1px solid var(--border);
     border-radius: 8px; padding: 8px 16px; cursor: pointer; font-size: 14px;
   }
-  .tabs button.active { color: var(--accent); border-color: var(--accent); background: #0f1a2b; }
+  .tabs button.active { color: var(--accent); border-color: var(--accent); background: #e0f2fe; }
   .panel { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 16px; margin-bottom: 16px; }
   .metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px; }
-  .metric { background: #0f172a; border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; }
+  .metric { background: #f8fafc; border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; }
   .metric .k { font-size: 12px; color: var(--muted); }
   .metric .v { font-size: 18px; font-weight: 600; margin-top: 2px; }
   svg { width: 100%; height: auto; display: block; }
   .svg-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(400px, 1fr)); gap: 14px; }
   table { border-collapse: collapse; width: 100%; font-size: 12px; }
   th, td { border: 1px solid var(--border); padding: 5px 8px; text-align: left; }
-  th { color: var(--muted); font-weight: 500; background: #0f172a; }
+  th { color: var(--muted); font-weight: 500; background: #f1f5f9; }
   .btn-primary {
-    background: var(--accent); color: #04121a; border: 0; border-radius: 8px;
+    background: var(--accent); color: #ffffff; border: 0; border-radius: 8px;
     padding: 10px 16px; font-size: 14px; font-weight: 600; cursor: pointer;
   }
-  .btn-stop { background: var(--red); color: #1a0505; border: 0; border-radius: 8px; padding: 10px 16px; font-size: 14px; font-weight: 600; cursor: pointer; margin-left: 8px; }
+  .btn-stop { background: var(--red); color: #ffffff; border: 0; border-radius: 8px; padding: 10px 16px; font-size: 14px; font-weight: 600; cursor: pointer; margin-left: 8px; }
   .btn-primary:disabled, .btn-stop:disabled { opacity: 0.5; cursor: not-allowed; }
   progress { width: 100%; height: 14px; border-radius: 7px; overflow: hidden; }
   .muted { color: var(--muted); font-size: 12px; }
@@ -137,6 +137,7 @@
       <div style="margin:10px 0;display:flex;gap:8px;flex-wrap:wrap">
         <button class="btn-primary" id="btnStep">⬇ 下载 STEP (.stp)</button>
         <button class="btn-primary" id="btnStl">⬇ 下载 STL (.stl)</button>
+        <button class="btn-primary" id="btnCsv">⬇ 下载 CSV (.csv)</button>
       </div>
       <div id="bladeSvg" style="max-width:560px;margin:0 auto"></div>
       <div id="blade3dSvg" style="max-width:560px;margin:10px auto 0"></div>
@@ -296,6 +297,12 @@
     if (F.validateFan(inp.fan).length) { alert("几何参数不合法，请先修正"); return; }
     var text = F.generateSTL(inp.fan, F.buildBlade3D(inp.fan, 5, 81), true);
     downloadText("fan_blade.stl", text, "application/sla");
+  });
+  document.getElementById("btnCsv").addEventListener("click", function () {
+    var inp = readInputs();
+    if (F.validateFan(inp.fan).length) { alert("几何参数不合法，请先修正"); return; }
+    var text = F.generateCSV(inp.fan, F.buildBlade3D(inp.fan, 5, 81));
+    downloadText("fan_blade.csv", text, "text/csv");
   });
 
   // ---- ② 性能 ----
