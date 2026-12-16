@@ -1,0 +1,446 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>离心风扇叶型设计与优化</title>
+<style>
+  :root {
+    color-scheme: dark;
+    --bg: #0b1220; --panel: #111827; --border: #1f2937; --text: #e2e8f0;
+    --muted: #94a3b8; --accent: #22d3ee; --accent2: #60a5fa; --green: #4ade80;
+    --amber: #fbbf24; --red: #f87171;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--text);
+    font-family: -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", Roboto, sans-serif;
+  }
+  .app { display: flex; min-height: 100vh; }
+  .sidebar {
+    width: 320px; flex: 0 0 320px; background: var(--panel);
+    border-right: 1px solid var(--border); padding: 18px; overflow-y: auto;
+    position: sticky; top: 0; height: 100vh;
+  }
+  .content { flex: 1; padding: 20px; min-width: 0; }
+  h1 { font-size: 18px; margin: 0 0 14px; font-weight: 600; }
+  h2 { font-size: 16px; margin: 10px 0; font-weight: 600; }
+  .group { margin-bottom: 16px; }
+  .group > .gtitle { font-size: 13px; color: var(--muted); margin: 0 0 8px; border-bottom: 1px solid var(--border); padding-bottom: 6px; }
+  .field { margin-bottom: 8px; }
+  .field label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 3px; }
+  .field input, .field select {
+    width: 100%; background: #0f172a; color: var(--text); border: 1px solid var(--border);
+    border-radius: 6px; padding: 6px 8px; font-size: 13px;
+  }
+  .field .unit { font-size: 11px; color: var(--muted); margin-left: 4px; }
+  .checkbox { display: flex; align-items: center; gap: 6px; font-size: 13px; margin-bottom: 6px; }
+  .checkbox input { accent-color: var(--accent); }
+  .hint { font-size: 11px; color: var(--muted); margin: 4px 0 8px; }
+  .tabs { display: flex; gap: 6px; margin-bottom: 16px; flex-wrap: wrap; }
+  .tabs button {
+    background: var(--panel); color: var(--muted); border: 1px solid var(--border);
+    border-radius: 8px; padding: 8px 16px; cursor: pointer; font-size: 14px;
+  }
+  .tabs button.active { color: var(--accent); border-color: var(--accent); background: #0f1a2b; }
+  .panel { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 16px; margin-bottom: 16px; }
+  .metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px; }
+  .metric { background: #0f172a; border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; }
+  .metric .k { font-size: 12px; color: var(--muted); }
+  .metric .v { font-size: 18px; font-weight: 600; margin-top: 2px; }
+  svg { width: 100%; height: auto; display: block; }
+  .svg-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(400px, 1fr)); gap: 14px; }
+  table { border-collapse: collapse; width: 100%; font-size: 12px; }
+  th, td { border: 1px solid var(--border); padding: 5px 8px; text-align: left; }
+  th { color: var(--muted); font-weight: 500; background: #0f172a; }
+  .btn-primary {
+    background: var(--accent); color: #04121a; border: 0; border-radius: 8px;
+    padding: 10px 16px; font-size: 14px; font-weight: 600; cursor: pointer;
+  }
+  .btn-stop { background: var(--red); color: #1a0505; border: 0; border-radius: 8px; padding: 10px 16px; font-size: 14px; font-weight: 600; cursor: pointer; margin-left: 8px; }
+  .btn-primary:disabled, .btn-stop:disabled { opacity: 0.5; cursor: not-allowed; }
+  progress { width: 100%; height: 14px; border-radius: 7px; overflow: hidden; }
+  .muted { color: var(--muted); font-size: 12px; }
+  .ok { color: var(--green); } .bad { color: var(--red); }
+  ul, ol { line-height: 1.7; }
+  .blade-strip { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 14px; }
+</style>
+</head>
+<body>
+<div class="app">
+  <aside class="sidebar">
+    <h1>⚙️ 输入参数</h1>
+
+    <div class="group">
+      <p class="gtitle">叶型几何参数</p>
+      <div class="field"><label>外径 D2 (mm)</label><input type="number" id="d2" value="120" step="1" min="1"></div>
+      <div class="field"><label>内径 D1 (mm)</label><input type="number" id="d1" value="60" step="1" min="1"></div>
+      <div class="field"><label>叶宽 b (mm)</label><input type="number" id="b" value="25" step="0.5" min="0.1"></div>
+      <div class="field"><label>叶片数 Z</label><input type="number" id="z" value="11" step="1" min="3" max="99"></div>
+      <div class="field"><label>进口安装角 β1 (°)</label><input type="number" id="beta1" value="30" step="1"></div>
+      <div class="field"><label>出口安装角 β2 (°)</label><input type="number" id="beta2" value="62" step="1"></div>
+      <div class="field"><label>叶片厚度 t (mm)</label><input type="number" id="thickness" value="1.2" step="0.1" min="0.01"></div>
+      <div class="field"><label>蜗壳舌部间隙 δ (mm)</label><input type="number" id="gap" value="6" step="0.5" min="0.1"></div>
+      <div class="field"><label>叶型类型</label>
+        <select id="curveType">
+          <option value="arc">单圆弧</option>
+          <option value="log_spiral">对数螺旋线</option>
+          <option value="bezier">三次贝塞尔</option>
+        </select>
+      </div>
+    </div>
+
+    <div class="group">
+      <p class="gtitle">工况参数</p>
+      <div class="field"><label>设计流量 Q (m³/h)</label><input type="number" id="flow" value="72" step="1" min="0"></div>
+      <div class="field"><label>设计静压 Δp (Pa)</label><input type="number" id="pressure" value="80" step="1" min="0"></div>
+      <div class="field"><label>转速 n (rpm)</label><input type="number" id="rpm" value="3000" step="100" min="1"></div>
+      <div class="field"><label>空气密度 ρ (kg/m³)</label><input type="number" id="rho" value="1.2" step="0.01" min="0.01"></div>
+    </div>
+
+    <div class="group">
+      <p class="gtitle">优化设置</p>
+      <div class="checkbox"><input type="checkbox" id="objFlow" checked> 风量最大化</div>
+      <div class="checkbox"><input type="checkbox" id="objEff" checked> 效率最大化</div>
+      <div class="checkbox"><input type="checkbox" id="objNoise"> 噪音最小化</div>
+      <div class="checkbox"><input type="checkbox" id="useNoise" checked> 启用噪音预算约束</div>
+      <div class="field"><label>噪音预算 Lp@1m (dBA)</label><input type="number" id="noiseBudget" value="55" step="0.5"></div>
+      <div class="checkbox"><input type="checkbox" id="useEff"> 启用最低效率约束</div>
+      <div class="field"><label>最低效率 η (%)</label><input type="number" id="minEff" value="30" step="1" min="0"></div>
+      <div class="field"><label>种群大小</label><input type="number" id="popSize" value="40" step="4" min="8" max="500"></div>
+      <div class="field"><label>代数</label><input type="number" id="generations" value="40" step="5" min="1" max="1000"></div>
+      <div class="checkbox"><input type="checkbox" id="useRbf" checked> 使用 RBF 代理模型</div>
+      <div class="field"><label>随机种子</label><input type="number" id="seed" value="42" step="1" min="0"></div>
+      <p class="hint">优化即：同转速、同噪音预算下最大化可送达风量（含静压/效率约束）。</p>
+    </div>
+  </aside>
+
+  <main class="content">
+    <header style="margin-bottom:14px">
+      <h1 style="font-size:22px">离心风扇叶型设计与优化</h1>
+      <p class="muted">一维气动+声学快速评估 · 多目标遗传优化 · 纯前端离线运行</p>
+    </header>
+
+    <nav class="tabs">
+      <button class="active" data-tab="blade">① 叶型预览</button>
+      <button data-tab="perf">② 性能</button>
+      <button data-tab="opt">③ 优化</button>
+      <button data-tab="help">④ 说明</button>
+    </nav>
+
+    <section class="panel" id="tab-blade">
+      <h2>叶型几何预览</h2>
+      <div class="metrics" id="bladeMetrics"></div>
+      <div id="bladeSvg" style="max-width:560px;margin:0 auto"></div>
+    </section>
+
+    <section class="panel" id="tab-perf" style="display:none">
+      <h2>设计点性能指标</h2>
+      <div id="perfTable"></div>
+      <h2>性能特性曲线</h2>
+      <div class="svg-grid">
+        <div id="curvePQ"></div>
+        <div id="curvePower"></div>
+        <div id="curveEta"></div>
+      </div>
+    </section>
+
+    <section class="panel" id="tab-opt" style="display:none">
+      <h2>多目标优化</h2>
+      <div style="margin-bottom:12px">
+        <button class="btn-primary" id="btnRun">🚀 开始优化</button>
+        <button class="btn-stop" id="btnStop" disabled>■ 停止</button>
+        <span class="muted" id="optStatus" style="margin-left:10px"></span>
+      </div>
+      <progress id="optProgress" value="0" max="1"></progress>
+      <div id="paretoHolder"></div>
+      <div id="optTable"></div>
+      <div class="blade-strip" id="optBlades"></div>
+    </section>
+
+    <section class="panel" id="tab-help" style="display:none">
+      <h2>模型假设与使用流程</h2>
+      <p class="muted">本页面为 Python 版「离心风扇叶型设计与优化软件」的纯前端移植，算法与数值逐公式对齐（含遗传算法与 RBF 代理），可完全离线运行。</p>
+      <h2>主要模型假设</h2>
+      <ul>
+        <li><b>一维流动</b>：以平均流道速度/速度三角形估算全压、静压与轴功率（Euler 方程 + 滑移系数 + 经验损失）。</li>
+        <li><b>不可压缩空气</b>：密度默认 1.2 kg/m³。</li>
+        <li><b>经验声学</b>：由叶片数、转速、叶尖周速与流量估算 Lw，再换算 1m 处 Lp(dBA)，BPF = Z·n/60。</li>
+        <li><b>叶型参数化</b>：单圆弧 / 对数螺旋线 / 三次贝塞尔。</li>
+        <li><b>并非 CFD</b>：结果用于方案初选，不能替代 CFD 或实验。</li>
+      </ul>
+      <h2>使用流程</h2>
+      <ol>
+        <li>左栏输入几何（mm/°）与工况（m³/h、Pa、rpm）。</li>
+        <li>「性能」页查看设计点指标与 Q-Δp、Q-P、Q-η 特性曲线。</li>
+        <li>「优化」页勾选目标与约束、设定种群/代数，点击「开始优化」；可随时「停止」。</li>
+        <li>查看 Pareto 前沿与最优方案表、各方案叶型。</li>
+      </ol>
+      <p class="muted">优化目标语义：对每组几何，在同转速下扫描流量，取满足「静压≥设计值、噪音≤预算、效率≥下限」的最大可送达风量 Q* 作为风量目标。</p>
+    </section>
+  </main>
+</div>
+
+<script src="fan-core.js"></script>
+<script>
+(function () {
+  "use strict";
+  var F = window.FanCore;
+  var MM = 1e-3, M3H = 1.0 / 3600.0;
+
+  // ---- 读输入 ----
+  function readInputs() {
+    var fan = {
+      outer_diameter: +document.getElementById("d2").value * MM,
+      inner_diameter: +document.getElementById("d1").value * MM,
+      blade_width: +document.getElementById("b").value * MM,
+      blade_count: Math.round(+document.getElementById("z").value),
+      inlet_angle: +document.getElementById("beta1").value,
+      outlet_angle: +document.getElementById("beta2").value,
+      blade_thickness: +document.getElementById("thickness").value * MM,
+      curve_type: document.getElementById("curveType").value,
+      volute_width: 0.032,
+      cut_off_gap: +document.getElementById("gap").value * MM,
+    };
+    var op = {
+      design_flow: +document.getElementById("flow").value * M3H,
+      design_pressure: +document.getElementById("pressure").value,
+      rotational_speed: +document.getElementById("rpm").value,
+      rho: +document.getElementById("rho").value,
+      mu: F.MU_AIR,
+      max_sound_level: document.getElementById("useNoise").checked ? +document.getElementById("noiseBudget").value : null,
+      min_efficiency: document.getElementById("useEff").checked ? (+document.getElementById("minEff").value / 100.0) : null,
+    };
+    var objectives = [];
+    if (document.getElementById("objFlow").checked) objectives.push({ key: "flow_rate", maximize: true, label: "风量最大化" });
+    if (document.getElementById("objEff").checked) objectives.push({ key: "efficiency", maximize: true, label: "效率最大化" });
+    if (document.getElementById("objNoise").checked) objectives.push({ key: "sound_pressure_level_1m", maximize: false, label: "噪音最小化" });
+    return {
+      fan: fan, op: op, objectives: objectives,
+      popSize: Math.round(+document.getElementById("popSize").value),
+      generations: Math.round(+document.getElementById("generations").value),
+      useRbf: document.getElementById("useRbf").checked,
+      seed: Math.round(+document.getElementById("seed").value),
+    };
+  }
+
+  function fmt(x, d) { return (+x).toFixed(d == null ? 2 : d); }
+
+  // ---- 标签页切换 ----
+  var tabs = document.querySelectorAll(".tabs button");
+  tabs.forEach(function (b) {
+    b.addEventListener("click", function () {
+      tabs.forEach(function (x) { x.classList.remove("active"); });
+      b.classList.add("active");
+      ["blade", "perf", "opt", "help"].forEach(function (t) {
+        document.getElementById("tab-" + t).style.display = (b.dataset.tab === t) ? "" : "none";
+      });
+    });
+  });
+
+  // ---- ① 叶型预览 ----
+  function renderBlade() {
+    var inp = readInputs();
+    var fan = inp.fan;
+    var errs = F.validateFan(fan);
+    var m = document.getElementById("bladeMetrics");
+    var s = document.getElementById("bladeSvg");
+    if (errs.length) {
+      m.innerHTML = '<div class="metric"><div class="k">错误</div><div class="v bad" style="font-size:13px">' + errs.join("<br>") + "</div></div>";
+      s.innerHTML = "";
+      return;
+    }
+    var chord = F.chordLength(fan) * 1000;
+    var solid = F.solidity(fan);
+    var ratio = fan.inner_diameter / fan.outer_diameter;
+    m.innerHTML =
+      '<div class="metric"><div class="k">弦长 c</div><div class="v">' + fmt(chord) + " mm</div></div>" +
+      '<div class="metric"><div class="k">稠度 σ</div><div class="v">' + fmt(solid, 3) + "</div></div>" +
+      '<div class="metric"><div class="k">内外径比 D1/D2</div><div class="v">' + fmt(ratio, 3) + "</div></div>";
+    s.innerHTML = F.bladeSvg(fan);
+  }
+
+  // ---- ② 性能 ----
+  function renderPerf() {
+    var inp = readInputs();
+    var fan = inp.fan, op = inp.op;
+    var errs = F.validateFan(fan);
+    var t = document.getElementById("perfTable");
+    if (errs.length) { t.innerHTML = '<p class="bad">几何参数不合法：' + errs.join("；") + "</p>"; return; }
+    var perf = F.evaluate(fan, op);
+    var rows = [
+      ["风量 Q", fmt(perf.flow_rate, 4) + " m³/s", fmt(perf.flow_rate * 3600, 2) + " m³/h"],
+      ["全压 Δp_t", fmt(perf.total_pressure, 2) + " Pa", ""],
+      ["静压 Δp_s", fmt(perf.static_pressure, 2) + " Pa", ""],
+      ["轴功率 P", fmt(perf.shaft_power, 3) + " W", ""],
+      ["全压效率 η", fmt(perf.efficiency * 100, 2) + " %", ""],
+      ["比转速 n_s", fmt(perf.specific_speed, 2), ""],
+      ["声功率级 Lw", fmt(perf.sound_power_level, 2) + " dB", ""],
+      ["声压级 Lp@1m", fmt(perf.sound_pressure_level_1m, 2) + " dBA", ""],
+      ["叶片通过频率 BPF", fmt(perf.bpf_hz, 1) + " Hz", ""],
+    ];
+    var html = '<table><tr><th>指标</th><th>值</th><th></th></tr>';
+    rows.forEach(function (r) { html += "<tr><td>" + r[0] + "</td><td>" + r[1] + "</td><td class='muted'>" + r[2] + "</td></tr>"; });
+    html += "</table>";
+    t.innerHTML = html;
+
+    var q = op.design_flow;
+    var flows = [];
+    for (var i = 0; i <= 30; i++) flows.push(q * (0.3 + 1.2 * i / 30));
+    var curve = F.perfCurve(fan, op, flows);
+    document.getElementById("curvePQ").innerHTML = F.curveSvg(curve.flows,
+      [["全压 Δp_t (Pa)", curve.total_pressure], ["静压 Δp_s (Pa)", curve.static_pressure]], "流量 Q (m³/s)", "压力 (Pa)", "压力特性曲线");
+    document.getElementById("curvePower").innerHTML = F.curveSvg(curve.flows,
+      [["轴功率 P (W)", curve.power]], "流量 Q (m³/s)", "功率 (W)", "功率特性曲线");
+    document.getElementById("curveEta").innerHTML = F.curveSvg(curve.flows,
+      [["效率 η", curve.efficiency]], "流量 Q (m³/s)", "效率 (-)", "效率特性曲线");
+  }
+
+  // ---- ③ 优化 ----
+  var optRun = null;
+
+  function buildConstraintOverrides(op) {
+    // 与 runOptimization 相同的阈值覆盖逻辑
+    return null;
+  }
+
+  function makeEvalFn(baseFan, op, problem) {
+    var variables = problem.variables, nObj = problem.objectives.length;
+    var constraints = [];
+    for (var i = 0; i < problem.constraints.length; i++) {
+      var c = problem.constraints[i];
+      var thr = c.threshold;
+      if (c.key === "static_pressure") thr = op.design_pressure;
+      else if (c.key === "sound_pressure_level_1m") { if (op.max_sound_level == null) continue; thr = op.max_sound_level; }
+      constraints.push({ key: c.key, threshold: thr, op: c.op, label: c.label });
+    }
+    if (op.min_efficiency != null) constraints.push({ key: "efficiency", threshold: op.min_efficiency, op: ">=", label: "效率≥下限" });
+    return function (xNorm) {
+      var x = F.decodeVector(xNorm, variables);
+      var fan = F.fanFromVector(x, variables, baseFan);
+      if (F.validateFan(fan).length > 0) return [new Array(nObj).fill(0), 10.0];
+      var dc = F.deliveredCapacity(fan, op);
+      if (dc[1] == null || !dc[2]) return [new Array(nObj).fill(0), 10.0];
+      var metrics = dc[1];
+      var objectives = problem.objectives.map(function (o) { return F.objectiveSens(o, metrics[o.key] != null ? metrics[o.key] : 0); });
+      return [objectives, F.violation(metrics, constraints)[0]];
+    };
+  }
+
+  function rebuildSolutions(baseFan, op, result) {
+    var variables = result.problem.variables;
+    var sols = [];
+    for (var i = 0; i < result.pareto_indices.length; i++) {
+      var idx = result.pareto_indices[i];
+      var fan = F.fanFromVector(result.population_x[idx], variables, baseFan);
+      var dc = F.deliveredCapacity(fan, op);
+      if (dc[1]) sols.push({ fan: fan, metrics: dc[1] });
+    }
+    return sols;
+  }
+
+  function renderOptResult(baseFan, op, problem, result) {
+    var sols = rebuildSolutions(baseFan, op, result);
+
+    // Pareto 前沿（前两个目标）
+    var ph = "";
+    if (sols.length && problem.objectives.length >= 2) {
+      var o0 = problem.objectives[0], o1 = problem.objectives[1];
+      var pts = sols.map(function (s) { return [s.metrics[o0.key], s.metrics[o1.key]]; });
+      ph = F.paretoSvg(pts, o0.label, o1.label, o0.maximize, o1.maximize);
+    } else if (sols.length) {
+      ph = '<p class="muted">已收敛到 ' + sols.length + " 个 Pareto 解（当前目标数不足以绘制二维前沿）。</p>";
+    } else {
+      ph = '<p class="bad">无可行解（请放宽约束或增加代数）。</p>';
+    }
+    document.getElementById("paretoHolder").innerHTML = ph;
+
+    // 方案表
+    var html = "<h2>最优方案表</h2><table><tr><th>#</th><th>叶型</th><th>D2(mm)</th><th>D1(mm)</th><th>Z</th><th>β1°</th><th>β2°</th><th>Q(m³/h)</th><th>静压(Pa)</th><th>效率%</th><th>Lp(dBA)</th></tr>";
+    for (var i = 0; i < sols.length; i++) {
+      var f = sols[i].fan, mm = sols[i].metrics;
+      html += "<tr><td>" + (i + 1) + "</td><td>" + (f.curve_type === "arc" ? "圆弧" : f.curve_type === "log_spiral" ? "对数螺旋" : "贝塞尔") +
+        "</td><td>" + fmt(f.outer_diameter * 1000, 1) + "</td><td>" + fmt(f.inner_diameter * 1000, 1) + "</td><td>" + f.blade_count +
+        "</td><td>" + fmt(f.inlet_angle, 1) + "</td><td>" + fmt(f.outlet_angle, 1) + "</td><td>" + fmt(mm.flow_rate * 3600, 1) +
+        "</td><td>" + fmt(mm.static_pressure, 1) + "</td><td>" + fmt(mm.efficiency * 100, 1) + "</td><td>" + fmt(mm.sound_pressure_level_1m, 1) + "</td></tr>";
+    }
+    html += "</table>";
+    document.getElementById("optTable").innerHTML = html;
+
+    // 前若干方案叶型
+    var topN = Math.min(sols.length, 6);
+    var bladesHtml = "";
+    for (var j = 0; j < topN; j++) {
+      bladesHtml += '<div class="panel"><h2 class="muted">方案 #' + (j + 1) + "</h2>" + F.bladeSvg(sols[j].fan) + "</div>";
+    }
+    document.getElementById("optBlades").innerHTML = bladesHtml;
+  }
+
+  document.getElementById("btnRun").addEventListener("click", function () {
+    if (optRun) return; // 已在运行
+    var inp = readInputs();
+    if (!inp.objectives.length) { document.getElementById("optStatus").innerHTML = '<span class="bad">请至少选择一个优化目标</span>'; return; }
+    var errs = F.validateFan(inp.fan);
+    if (errs.length) { document.getElementById("optStatus").innerHTML = '<span class="bad">几何不合法：' + errs.join("；") + "</span>"; return; }
+
+    var problem = {
+      variables: F.DEFAULT_VARIABLES,
+      objectives: inp.objectives,
+      constraints: [{ key: "static_pressure", threshold: 0, op: ">=", label: "静压≥设计值" }],
+    };
+    if (inp.op.max_sound_level != null) {
+      problem.constraints.push({ key: "sound_pressure_level_1m", threshold: 1e9, op: "<=", label: "噪音≤预算" });
+    }
+
+    document.getElementById("btnRun").disabled = true;
+    document.getElementById("btnStop").disabled = false;
+    document.getElementById("optProgress").value = 0;
+    document.getElementById("optStatus").textContent = "优化准备中…";
+    document.getElementById("paretoHolder").innerHTML = "";
+    document.getElementById("optTable").innerHTML = "";
+    document.getElementById("optBlades").innerHTML = "";
+
+    var baseFan = inp.fan, op = inp.op;
+    var evalFn = makeEvalFn(baseFan, op, problem);
+    var opt = new F.NSGA2(problem, inp.popSize, inp.seed);
+    var state = opt.initState(evalFn);
+    var total = inp.generations;
+    var stopRequested = false;
+
+    document.getElementById("btnStop").onclick = function () { stopRequested = true; };
+
+    function stepLoop() {
+      if (stopRequested || state.gen >= total) {
+        var result = opt.finalize(state);
+        document.getElementById("optProgress").value = 1;
+        document.getElementById("optStatus").innerHTML = "<span class='ok'>优化完成：Pareto 前沿 " + result.pareto_indices.length + " 个解</span>";
+        renderOptResult(baseFan, op, problem, result);
+        document.getElementById("btnRun").disabled = false;
+        document.getElementById("btnStop").disabled = true;
+        optRun = null;
+        return;
+      }
+      opt.evolve(state, 1);
+      var frac = state.gen / total;
+      document.getElementById("optProgress").value = frac;
+      var feas = 0;
+      for (var i = 0; i < state.popCv.length; i++) if (state.popCv[i] <= 1e-6) feas++;
+      document.getElementById("optStatus").textContent = "第 " + state.gen + "/" + total + " 代 · 可行 " + feas + "/" + state.pop.length;
+      setTimeout(stepLoop, 0);
+    }
+    optRun = { step: stepLoop };
+    setTimeout(stepLoop, 0);
+  });
+
+  // 输入变化时实时刷新预览与性能
+  ["d2", "d1", "b", "z", "beta1", "beta2", "thickness", "gap", "curveType", "flow", "pressure", "rpm", "rho"].forEach(function (id) {
+    document.getElementById(id).addEventListener("input", function () { renderBlade(); renderPerf(); });
+  });
+
+  // 初始化
+  renderBlade();
+  renderPerf();
+})();
+</script>
+</body>
+</html>

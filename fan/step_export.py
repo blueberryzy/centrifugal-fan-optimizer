@@ -1,0 +1,446 @@
+"""STEP / STL 导出：把 3D 叶面网格导出为 CAD 可导入的 .stp 与 .stl 文件。
+
+纯 numpy + 标准库实现，不依赖任何 CAD 内核（无 OCC/FreeCAD）。
+
+- STL：把叶片 6 组曲面（压力面 / 吸力面 / 轮毂端面 / 前盘端面 / 前缘端面 / 尾缘端面）
+  三角化成一个**封闭且法向一致**的三角网格（已验证 watertight）。
+- STEP：AP214 (AUTOMOTIVE_DESIGN) 文本。把 6 组曲面输出为 **1 次 B 样条曲面**
+  (B_SPLINE_SURFACE_WITH_KNOTS, degree 1 = 精确的分片双线性 loft)，并用
+  ADVANCED_FACE / EDGE_LOOP / EDGE_CURVE / VERTEX_POINT 组织成 OPEN_SHELL 曲面壳
+  （相邻面共享边，拓扑闭合）。
+
+单位：内部计算为米，导出时统一 ×1000 转为**毫米(mm)**（CAD 惯例）；
+STEP 以 SI_UNIT(.MILLI.,.METRE.) 声明毫米。
+
+用法：
+    from fan.core import FanSpec
+    from fan.geometry import build_blade_3d
+    from fan.step_export import export_step, export_stl, validate_step
+    b3d = build_blade_3d(FanSpec(), n_span=5, n_points=81)
+    export_stl(FanSpec(), b3d, "blade.stl")
+    export_step(FanSpec(), b3d, "blade.stp")
+"""
+from __future__ import annotations
+
+import math
+from collections import defaultdict
+from typing import Dict, List, Optional, Tuple
+
+import numpy as np
+
+from .core import FanSpec, Blade3D
+
+_MM = 1000.0
+_TOL_DEC = 6  # 顶点去重时的小数位（毫米）
+
+
+# ---------------------------------------------------------------------------
+# 6 组曲面网格
+# ---------------------------------------------------------------------------
+def face_grids(blade3d: Blade3D) -> List[Tuple[str, np.ndarray]]:
+    """返回叶片的 6 组曲面网格，每组 (V, U, 3)（V=行/展向，U=列/弦向）。"""
+    P = np.asarray(blade3d.pressure, dtype=float)
+    S = np.asarray(blade3d.suction, dtype=float)
+    return [
+        ("pressure", P),                                   # (M, N)
+        ("suction", S),                                    # (M, N)
+        ("hub", np.stack([P[0, :], S[0, :]], 0)),          # (2, N)
+        ("shroud", np.stack([P[-1, :], S[-1, :]], 0)),     # (2, N)
+        ("leading", np.stack([P[:, 0], S[:, 0]], 0)),      # (2, M)
+        ("trailing", np.stack([P[:, -1], S[:, -1]], 0)),   # (2, M)
+    ]
+
+
+# ---------------------------------------------------------------------------
+# STL
+# ---------------------------------------------------------------------------
+def _triangulate_grids(grids) -> List[np.ndarray]:
+    tris: List[np.ndarray] = []
+    for _name, g in grids:
+        V, U, _ = g.shape
+        for i in range(V - 1):
+            for j in range(U - 1):
+                a, b = g[i, j], g[i, j + 1]
+                c, d = g[i + 1, j + 1], g[i + 1, j]
+                tris.append(np.array([a, b, c]))
+                tris.append(np.array([a, c, d]))
+    return tris
+
+
+def _dedupe(triangles: List[np.ndarray]):
+    vmap: Dict[tuple, int] = {}
+    verts: List[np.ndarray] = []
+    faces: List[List[int]] = []
+    for tri in triangles:
+        idxs = []
+        for p in tri:
+            key = tuple(round(float(v), _TOL_DEC) for v in p)
+            if key not in vmap:
+                vmap[key] = len(verts)
+                verts.append(np.asarray(p, dtype=float))
+            idxs.append(vmap[key])
+        faces.append(idxs)
+    return np.asarray(verts), np.asarray(faces, dtype=int)
+
+
+def _orient_closed_mesh(verts, faces):
+    """把封闭三角网格定向为法向一致（体积>0 表示外法向）。返回 (faces, watertight, connected, volume)。"""
+    F = faces.copy()
+    nF = F.shape[0]
+    edge_faces = defaultdict(list)
+    for fi in range(nF):
+        a, b, c = int(F[fi, 0]), int(F[fi, 1]), int(F[fi, 2])
+        for x, y in [(a, b), (b, c), (c, a)]:
+            edge_faces[(min(x, y), max(x, y))].append((fi, x, y))
+
+    watertight = all(len(v) == 2 for v in edge_faces.values())
+
+    def dedges(fi):
+        a, b, c = int(F[fi, 0]), int(F[fi, 1]), int(F[fi, 2])
+        return [(a, b), (b, c), (c, a)]
+
+    visited = [False] * nF
+    visited[0] = True
+    stack = [0]
+    while stack:
+        fi = stack.pop()
+        for x, y in dedges(fi):
+            key = (min(x, y), max(x, y))
+            for fj, fx, fy in edge_faces[key]:
+                if fj == fi or visited[fj]:
+                    continue
+                if (fx, fy) == (x, y):          # 同向 -> 翻转邻面
+                    F[fj] = F[fj][[0, 2, 1]]
+                visited[fj] = True
+                stack.append(fj)
+
+    connected = bool(np.all(visited))
+    v0, v1, v2 = verts[F[:, 0]], verts[F[:, 1]], verts[F[:, 2]]
+    vol = float(np.sum(np.einsum("ij,ij->i", v0, np.cross(v1, v2))) / 6.0)
+    if vol < 0:
+        F = F[:, [0, 2, 1]]
+        vol = -vol
+    return F, watertight, connected, vol
+
+
+def build_mesh(blade3d: Blade3D) -> Tuple[np.ndarray, np.ndarray]:
+    """构建封闭、定向的三角网格。返回 (vertices (V,3) 米, faces (F,3))。"""
+    verts, faces = _dedupe(_triangulate_grids(face_grids(blade3d)))
+    faces, watertight, connected, _vol = _orient_closed_mesh(verts, faces)
+    if not (watertight and connected):
+        raise ValueError(
+            f"叶面网格未闭合：watertight={watertight}, connected={connected}；"
+            "请检查 build_blade_3d 的截面是否一致。"
+        )
+    return verts, faces
+
+
+def export_stl(fan: FanSpec, blade3d: Blade3D, filename: str,
+               binary: bool = False) -> str:
+    """导出 STL（单位毫米）。binary=False 输出 ASCII STL（更易检查）。"""
+    verts, faces = build_mesh(blade3d)
+    verts_mm = verts * _MM
+
+    if binary:
+        _write_stl_binary(verts_mm, faces, filename)
+    else:
+        lines = ["solid fan_blade"]
+        for a, b, c in faces:
+            p0, p1, p2 = verts_mm[a], verts_mm[b], verts_mm[c]
+            n = np.cross(p1 - p0, p2 - p0)
+            nn = np.linalg.norm(n)
+            n = n / nn if nn > 1e-12 else np.array([0.0, 0.0, 0.0])
+            lines.append(f"  facet normal {n[0]:.7g} {n[1]:.7g} {n[2]:.7g}")
+            lines.append("    outer loop")
+            for p in (p0, p1, p2):
+                lines.append(f"      vertex {p[0]:.7g} {p[1]:.7g} {p[2]:.7g}")
+            lines.append("    endloop")
+            lines.append("  endfacet")
+        lines.append("endsolid fan_blade")
+        with open(filename, "w", encoding="utf-8") as f:
+            f.write("\n".join(lines) + "\n")
+    return filename
+
+
+def _write_stl_binary(verts_mm, faces, filename):
+    header = b"centrifugal fan blade stl" + b"\0" * 80
+    n = faces.shape[0]
+    import struct
+    with open(filename, "wb") as f:
+        f.write(header[:80].ljust(80, b"\0"))
+        f.write(struct.pack("<I", n))
+        for a, b, c in faces:
+            p0, p1, p2 = verts_mm[a], verts_mm[b], verts_mm[c]
+            n = np.cross(p1 - p0, p2 - p0)
+            nn = np.linalg.norm(n)
+            n = n / nn if nn > 1e-12 else np.array([0.0, 0.0, 0.0])
+            f.write(struct.pack("<3f", *n))
+            for p in (p0, p1, p2):
+                f.write(struct.pack("<3f", *p))
+            f.write(struct.pack("<H", 0))
+    return filename
+
+
+# ---------------------------------------------------------------------------
+# STEP (AP214, OPEN_SHELL of 6 degree-1 B-spline faces)
+# ---------------------------------------------------------------------------
+def _knots1(k: int) -> Tuple[List[int], List[int]]:
+    """1 次 B 样条的钳制节点向量与重复度（k 个控制点）。"""
+    return list(range(k)), [2] + [1] * (k - 2) + [2]
+
+
+def _f(x: float) -> str:
+    return format(float(x), ".9g")
+
+
+class _StepWriter:
+    def __init__(self):
+        self.lines: List[str] = []
+        self._n = 0
+
+    def nxt(self) -> int:
+        self._n += 1
+        return self._n
+
+    def emit(self, s: str) -> int:
+        eid = self.nxt()
+        self.lines.append(f"#{eid} = {s}")
+        return eid
+
+    def point(self, x, y, z) -> int:
+        return self.emit(f"CARTESIAN_POINT('',({_f(x)},{_f(y)},{_f(z)}))")
+
+    def bspline_curve_deg1(self, pts: List[int]) -> int:
+        k = len(pts)
+        mults, knots = _knots1(k)
+        refs = ",".join(f"#{p}" for p in pts)
+        m = ",".join(map(str, mults))
+        kk = ",".join(map(str, knots))
+        return self.emit(
+            f"B_SPLINE_CURVE_WITH_KNOTS('',1,({refs}),.UNSPECIFIED.,.F.,.F.,"
+            f"({m}),({kk}),.UNSPECIFIED.)"
+        )
+
+    def bspline_surface_deg1(self, idgrid) -> int:
+        """idgrid: (V,U) 的对象数组（元素为 CARTESIAN_POINT 的实体 id）。"""
+        V, U = idgrid.shape
+        rows = []
+        for i in range(V):
+            rows.append("(" + ",".join(f"#{idgrid[i, j]}" for j in range(U)) + ")")
+        ctrl = "(" + ",".join(rows) + ")"
+        um, uk = _knots1(U)
+        vm, vk = _knots1(V)
+        ums = ",".join(map(str, um))
+        uks = ",".join(map(str, uk))
+        vms = ",".join(map(str, vm))
+        vks = ",".join(map(str, vk))
+        return self.emit(
+            f"B_SPLINE_SURFACE_WITH_KNOTS('',1,1,{ctrl},.UNSPECIFIED.,.F.,.F.,.F.,"
+            f"({ums}),({vms}),({uks}),({vks}),.UNSPECIFIED.)"
+        )
+
+    def vertex_point(self, pt_id: int) -> int:
+        return self.emit(f"VERTEX_POINT('',#{pt_id})")
+
+    def edge_curve(self, v0, v1, curve_id) -> int:
+        return self.emit(f"EDGE_CURVE('',#{v0},#{v1},#{curve_id},.T.)")
+
+    def oriented_edge(self, edge_id, orient: str) -> int:
+        return self.emit(f"ORIENTED_EDGE('',*,*,#{edge_id},{orient})")
+
+    def edge_loop(self, oe_ids: List[int]) -> int:
+        return self.emit("EDGE_LOOP('',(" + ",".join(f"#{i}" for i in oe_ids) + "))")
+
+    def face_outer_bound(self, loop_id) -> int:
+        return self.emit(f"FACE_OUTER_BOUND('',#{loop_id},.T.)")
+
+    def advanced_face(self, surf_id, bound_id) -> int:
+        return self.emit(f"ADVANCED_FACE('',(#{bound_id}),#{surf_id},.T.)")
+
+    def open_shell(self, face_ids: List[int]) -> int:
+        return self.emit("OPEN_SHELL('',(" + ",".join(f"#{i}" for i in face_ids) + "))")
+
+    def brep_shape(self, shell_id, ctx_id) -> int:
+        return self.emit(f"ADVANCED_BREP_SHAPE_REPRESENTATION('',(#{shell_id}),#{ctx_id})")
+
+
+def _step_context(w: _StepWriter) -> int:
+    u = w.emit("(LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.MILLI.,.METRE.))")
+    a = w.emit("(NAMED_UNIT(*) PLANE_ANGLE_UNIT() SI_UNIT($,.RADIAN.))")
+    s = w.emit("(NAMED_UNIT(*) SI_UNIT($,.STERADIAN.) SOLID_ANGLE_UNIT())")
+    gunc = w.emit(
+        f"UNCERTAINTY_MEASURE_WITH_UNIT(LENGTH_MEASURE(1.0e-06),#{u},"
+        "'distance_accuracy_value','confusion accuracy')"
+    )
+    ctx = w.emit(
+        f"(GEOMETRIC_REPRESENTATION_CONTEXT(3) "
+        f"GLOBAL_UNCERTAINTY_ASSIGNED_CONTEXT((#{gunc})) "
+        f"GLOBAL_UNIT_ASSIGNED_CONTEXT((#{u},#{a},#{s})) "
+        "REPRESENTATION_CONTEXT('Context 1','3D'))"
+    )
+    return ctx
+
+
+def export_step(fan: FanSpec, blade3d: Blade3D, filename: str) -> str:
+    """导出 STEP（AP214 OPEN_SHELL，单位毫米）。"""
+    grids = face_grids(blade3d)
+
+    w = _StepWriter()
+
+    # 1) 上下文
+    ctx_id = _step_context(w)
+
+    # 2) 顶点去重，收集所有点
+    pt_map: Dict[tuple, int] = {}
+    for _name, g in grids:
+        for p in g.reshape(-1, 3):
+            key = tuple(round(float(v) * _MM, _TOL_DEC) for v in p)
+            if key not in pt_map:
+                pt_map[key] = w.point(p[0] * _MM, p[1] * _MM, p[2] * _MM)
+
+    def to_idgrid(g: np.ndarray) -> np.ndarray:
+        V, U, _ = g.shape
+        out = np.empty((V, U), dtype=object)
+        for i in range(V):
+            for j in range(U):
+                key = tuple(round(float(v) * _MM, _TOL_DEC) for v in g[i, j])
+                out[i, j] = pt_map[key]
+        return out
+
+    # 3) 面的 id 网格与四条边
+    face_idgrids = [(name, to_idgrid(g)) for name, g in grids]
+
+    def sides(idg) -> List[List[int]]:
+        V, U = idg.shape
+        return [
+            [int(idg[i, 0]) for i in range(V)],    # u-min（前缘/端）
+            [int(idg[i, -1]) for i in range(V)],   # u-max（尾缘/端）
+            [int(idg[0, j]) for j in range(U)],    # v-min
+            [int(idg[-1, j]) for j in range(U)],   # v-max
+        ]
+
+    # 4) 共享边注册（按排序后的点 id 集合作为键）
+    edge_registry: Dict[tuple, dict] = {}
+    vertex_registry: Dict[int, int] = {}  # 端点 point id -> VERTEX_POINT id
+
+    def vertex_for(pt_id: int) -> int:
+        if pt_id not in vertex_registry:
+            vertex_registry[pt_id] = w.vertex_point(pt_id)
+        return vertex_registry[pt_id]
+
+    def edge_for(side: List[int]) -> Tuple[int, str]:
+        key = tuple(sorted(side))
+        if key not in edge_registry:
+            v0 = vertex_for(side[0])
+            v1 = vertex_for(side[-1])
+            curve = w.bspline_curve_deg1(side)
+            edge = w.edge_curve(v0, v1, curve)
+            edge_registry[key] = dict(ids=tuple(side), edge=edge)
+        rec = edge_registry[key]
+        orient = ".T." if list(side) == list(rec["ids"]) else ".F."
+        return rec["edge"], orient
+
+    # 5) 逐面生成 ADVANCED_FACE
+    face_ids: List[int] = []
+    for _name, idg in face_idgrids:
+        surf_id = w.bspline_surface_deg1(idg)
+        oe_ids = []
+        for side in sides(idg):
+            edge_id, orient = edge_for(side)
+            oe_ids.append(w.oriented_edge(edge_id, orient))
+        loop_id = w.edge_loop(oe_ids)
+        bound_id = w.face_outer_bound(loop_id)
+        face_ids.append(w.advanced_face(surf_id, bound_id))
+
+    # 6) 壳与表示
+    shell_id = w.open_shell(face_ids)
+    w.brep_shape(shell_id, ctx_id)
+
+    body = "\n".join(w.lines)
+    text = (
+        "ISO-10303-21;\n"
+        "HEADER;\n"
+        "FILE_DESCRIPTION(('centrifugal fan blade surfaces'),'2;1');\n"
+        "FILE_NAME('fan_blade.stp','2026-12-16T00:00:00',"
+        "('centrifugal-fan-optimizer'),(''),'','','');\n"
+        "FILE_SCHEMA(('AUTOMOTIVE_DESIGN'));\n"
+        "ENDSEC;\n"
+        "DATA;\n"
+        f"{body}\n"
+        "ENDSEC;\n"
+        "END-ISO-10303-21;\n"
+    )
+    with open(filename, "w", encoding="utf-8") as f:
+        f.write(text)
+    return filename
+
+
+# ---------------------------------------------------------------------------
+# 便捷入口 + 校验
+# ---------------------------------------------------------------------------
+def export_fan_step(fan: FanSpec, filename: str, n_span: int = 5,
+                    n_points: int = 81) -> str:
+    from .geometry import build_blade_3d
+    b3d = build_blade_3d(fan, n_span=n_span, n_points=n_points)
+    return export_step(fan, b3d, filename)
+
+
+def export_fan_stl(fan: FanSpec, filename: str, n_span: int = 5,
+                   n_points: int = 81, binary: bool = False) -> str:
+    from .geometry import build_blade_3d
+    b3d = build_blade_3d(fan, n_span=n_span, n_points=n_points)
+    return export_stl(fan, b3d, filename, binary=binary)
+
+
+def validate_step(text: str) -> Tuple[bool, List[str]]:
+    """STEP 结构校验：头尾、实体定义、引用解析、括号平衡。"""
+    import re
+    errors: List[str] = []
+    if not text.lstrip().startswith("ISO-10303-21;"):
+        errors.append("缺少 ISO-10303-21; 头")
+    if not text.rstrip().endswith("END-ISO-10303-21;"):
+        errors.append("缺少 END-ISO-10303-21; 尾")
+    if "HEADER;" not in text or "DATA;" not in text:
+        errors.append("缺少 HEADER;/DATA; 段")
+    if text.count("(") != text.count(")"):
+        errors.append("括号不平衡")
+    defined = set(int(m.group(1)) for m in re.finditer(r"^#(\d+)\s*=", text, re.M))
+    refs = set(int(m.group(1)) for m in re.finditer(r"#(\d+)", text))
+    missing = sorted(refs - defined)
+    if missing:
+        errors.append(f"引用了未定义实体：{missing[:12]}{'...' if len(missing) > 12 else ''}")
+    for need in ("B_SPLINE_SURFACE_WITH_KNOTS", "ADVANCED_FACE", "OPEN_SHELL",
+                 "ADVANCED_BREP_SHAPE_REPRESENTATION"):
+        if need not in text:
+            errors.append(f"缺少实体 {need}")
+    return (len(errors) == 0), errors
+
+
+__all__ = [
+    "face_grids", "build_mesh", "export_stl", "export_step",
+    "export_fan_step", "export_fan_stl", "validate_step",
+]
+
+
+if __name__ == "__main__":
+    import sys
+    from .core import FanSpec
+    try:
+        from .geometry import build_blade_3d
+        b3d = build_blade_3d(FanSpec(twist_angle=12.0), n_span=5, n_points=61)
+    except Exception as e:
+        print("geometry.build_blade_3d 不可用，使用内联网格：", e)
+        sys.exit(2)
+
+    fan = FanSpec(twist_angle=12.0)
+    export_stl(fan, b3d, "_blade_test.stl")
+    export_step(fan, b3d, "_blade_test.stp")
+
+    verts, faces = build_mesh(b3d)
+    print(f"mesh: {verts.shape[0]} verts, {faces.shape[0]} faces (watertight+oriented OK)")
+
+    with open("_blade_test.stp", encoding="utf-8") as f:
+        ok, errs = validate_step(f.read())
+    print("validate_step:", "OK" if ok else "FAIL", errs)
+    if not ok:
+        sys.exit(1)
