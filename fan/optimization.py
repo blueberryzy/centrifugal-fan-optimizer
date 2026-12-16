@@ -50,7 +50,7 @@ def decode_vector(x: np.ndarray, variables: Sequence[VariableSpec]) -> np.ndarra
     hi = np.array([v.high for v in variables], dtype=float)
     y = lo + x * (hi - lo)
     for i, v in enumerate(variables):
-        if v.vtype == "int":
+        if v.vtype in ("int", "categorical"):
             y[i] = float(round(y[i]))
     return np.clip(y, lo, hi)
 

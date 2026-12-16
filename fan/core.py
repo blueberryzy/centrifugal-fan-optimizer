@@ -104,13 +104,28 @@ class FanSpec:
         return errs
 
     def to_vector(self, variables: Sequence["VariableSpec"]) -> np.ndarray:
-        """按 variables 顺序提取优化变量为浮点向量。"""
-        return np.array([float(getattr(self, v.name)) for v in variables])
+        """按 variables 顺序提取优化变量为浮点向量（categorical 取选项下标）。"""
+        arr = []
+        for v in variables:
+            val = getattr(self, v.name)
+            if v.vtype == "categorical" and v.options:
+                arr.append(float(v.options.index(val)) if val in v.options else float(v.low))
+            else:
+                arr.append(float(val))
+        return np.array(arr)
 
     def from_vector(self, x: Sequence[float], variables: Sequence["VariableSpec"]) -> "FanSpec":
         """用向量 x 覆盖 FanSpec 中的对应变量字段（保持其余字段不变）。"""
-        d = dict((v.name, (int(round(x[i])) if v.vtype == "int" else x[i]))
-                 for i, v in enumerate(variables))
+        d = {}
+        for i, v in enumerate(variables):
+            if v.vtype == "categorical" and v.options:
+                idx = int(round(x[i])) - int(round(v.low))
+                idx = max(0, min(len(v.options) - 1, idx))
+                d[v.name] = v.options[idx]
+            elif v.vtype == "int":
+                d[v.name] = int(round(x[i]))
+            else:
+                d[v.name] = x[i]
         return replace(self, **d)
 
 
@@ -229,8 +244,9 @@ class VariableSpec:
     name: str
     low: float
     high: float
-    vtype: str = "float"          # "float" | "int"
+    vtype: str = "float"          # "float" | "int" | "categorical"
     unit: str = ""
+    options: Optional[List] = None  # categorical 时的可选值列表
 
     def __repr__(self) -> str:
         return f"<Var {self.name} [{self.low},{self.high}] {self.unit}>"
@@ -280,15 +296,13 @@ class ProblemSpec:
 # ---------------------------------------------------------------------------
 # 默认优化问题：同转速、同噪音预算下最大化风量/效率
 # ---------------------------------------------------------------------------
+# 寻优变量 = 叶型型线（进出口角 / 叶片数 / 3D 扭转 / 叶型类型）；外形尺寸(D2/D1/叶宽/厚度/间隙)作为给定设计输入。
 DEFAULT_VARIABLES = [
-    VariableSpec("outer_diameter", 0.08, 0.20, "float", "m"),
-    VariableSpec("inner_diameter", 0.04, 0.14, "float", "m"),
-    VariableSpec("blade_width", 0.015, 0.060, "float", "m"),
+    VariableSpec("inlet_angle", 10.0, 60.0, "float", "°"),
+    VariableSpec("outlet_angle", 40.0, 160.0, "float", "°"),
     VariableSpec("blade_count", 7, 17, "int", "片"),
-    VariableSpec("inlet_angle", 10.0, 50.0, "float", "°"),
-    VariableSpec("outlet_angle", 40.0, 90.0, "float", "°"),
-    VariableSpec("blade_thickness", 0.0005, 0.003, "float", "m"),
-    VariableSpec("cut_off_gap", 0.003, 0.015, "float", "m"),
+    VariableSpec("twist_angle", -20.0, 20.0, "float", "°"),
+    VariableSpec("curve_type", 0, 4, "categorical", "", options=list(CURVE_TYPES)),
 ]
 
 DEFAULT_OBJECTIVES = [

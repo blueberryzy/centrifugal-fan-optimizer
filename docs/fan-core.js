@@ -146,27 +146,38 @@
   }
 
   function fanToVector(fan, variables) {
-    return variables.map(function (v) { return +fan[v.name]; });
+    return variables.map(function (v) {
+      if (v.vtype === "categorical" && v.options) {
+        var idx = v.options.indexOf(fan[v.name]);
+        return idx >= 0 ? idx : +v.low;
+      }
+      return +fan[v.name];
+    });
   }
   function fanFromVector(x, variables, baseFan) {
     var out = Object.assign({}, baseFan);
     for (var i = 0; i < variables.length; i++) {
       var v = variables[i];
       var val = x[i];
-      out[v.name] = v.vtype === "int" ? Math.round(val) : val;
+      if (v.vtype === "categorical" && v.options) {
+        var idx = Math.round(val) - Math.round(v.low);
+        idx = Math.max(0, Math.min(v.options.length - 1, idx));
+        out[v.name] = v.options[idx];
+      } else if (v.vtype === "int") {
+        out[v.name] = Math.round(val);
+      } else {
+        out[v.name] = val;
+      }
     }
     return out;
   }
 
   var DEFAULT_VARIABLES = [
-    { name: "outer_diameter", low: 0.08, high: 0.20, vtype: "float", unit: "m" },
-    { name: "inner_diameter", low: 0.04, high: 0.14, vtype: "float", unit: "m" },
-    { name: "blade_width", low: 0.015, high: 0.060, vtype: "float", unit: "m" },
+    { name: "inlet_angle", low: 10.0, high: 60.0, vtype: "float", unit: "°" },
+    { name: "outlet_angle", low: 40.0, high: 160.0, vtype: "float", unit: "°" },
     { name: "blade_count", low: 7, high: 17, vtype: "int", unit: "片" },
-    { name: "inlet_angle", low: 10.0, high: 50.0, vtype: "float", unit: "°" },
-    { name: "outlet_angle", low: 40.0, high: 90.0, vtype: "float", unit: "°" },
-    { name: "blade_thickness", low: 0.0005, high: 0.003, vtype: "float", unit: "m" },
-    { name: "cut_off_gap", low: 0.003, high: 0.015, vtype: "float", unit: "m" },
+    { name: "twist_angle", low: -20.0, high: 20.0, vtype: "float", unit: "°" },
+    { name: "curve_type", low: 0, high: 4, vtype: "categorical", unit: "", options: CURVE_TYPES.slice() },
   ];
   var DEFAULT_OBJECTIVES = [
     { key: "flow_rate", maximize: true, label: "风量最大化" },
@@ -1179,7 +1190,7 @@
       lo.push(variables[i].low);
       hi.push(variables[i].high);
       var yy = lo[i] + x[i] * (hi[i] - lo[i]);
-      if (variables[i].vtype === "int") yy = Math.round(yy);
+      if (variables[i].vtype === "int" || variables[i].vtype === "categorical") yy = Math.round(yy);
       y.push(clamp(yy, lo[i], hi[i]));
     }
     return y;
