@@ -745,7 +745,8 @@ def _rl_rewards(objectives: np.ndarray, cv: np.ndarray,
 def run_rl_optimization(base_fan, op, problem: ProblemSpec,
                         pop_size: int = 24, generations: int = 80,
                         lr: float = 0.08, seed: int = 0,
-                        verbose: bool = True) -> OptimizationResult:
+                        verbose: bool = True,
+                        progress_cb: Optional[Callable] = None) -> OptimizationResult:
     """用 REINFORCE 策略梯度做单目标（标量化）优化，与 NSGA-II 并列。
 
     算法（连续动作空间 = 归一化设计向量 x ∈ [0,1]^d）：
@@ -839,6 +840,9 @@ def run_rl_optimization(base_fan, op, problem: ProblemSpec,
             "mean_reward": baseline,
             "feasible_count": int(np.sum(feas_mask)),
         })
+
+        if progress_cb is not None:
+            progress_cb(int(gen), int(np.sum(feas_mask)), float(best_flow_so_far))
 
         if verbose and gen % 20 == 0:
             print(f"[centrifugal-fan-optimizer] RL 代 {gen:3d} | "

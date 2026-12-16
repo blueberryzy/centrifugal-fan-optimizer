@@ -439,8 +439,10 @@ def run_optimize(params: dict, progress_cb: Optional[Callable[[dict], None]] = N
         fn = getattr(opt, "run_rl_optimization", None)
         if fn is None:
             raise RuntimeError("fan.optimization 缺少 run_rl_optimization 函数")
-        result = fn(fan0, op_for_opt, problem, pop_size=pop_size,
-                    generations=generations, seed=seed, verbose=False)
+        kwargs = dict(pop_size=pop_size, generations=generations, seed=seed, verbose=False)
+        if progress_cb is not None:
+            kwargs["progress_cb"] = progress_cb
+        result = fn(fan0, op_for_opt, problem, **kwargs)
     else:
         fn = getattr(opt, "run_optimization", None)
         if fn is None:

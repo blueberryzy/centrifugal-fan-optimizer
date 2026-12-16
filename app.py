@@ -37,6 +37,8 @@ CURVE_OPTIONS = list(CURVE_LABELS.keys())
 
 MM_TO_M = 1e-3
 M3H_TO_M3S = 1.0 / 3600.0
+M3S_TO_CFM = 2118.88
+CFM_TO_M3S = 1.0 / 2118.88
 
 
 # ---------------------------------------------------------------------------
@@ -48,6 +50,7 @@ def _metric_rows(metrics: dict) -> list:
     return [
         ("风量 Q", f"{q:.4f}", "m³/s"),
         ("风量 Q", f"{q * 3600.0:.2f}", "m³/h"),
+        ("风量 Q", f"{q * M3S_TO_CFM:.1f}", "CFM"),
         ("全压 Δp_t", f"{metrics.get('total_pressure', 0.0):.2f}", "Pa"),
         ("静压 Δp_s", f"{metrics.get('static_pressure', 0.0):.2f}", "Pa"),
         ("轴功率 P", f"{metrics.get('shaft_power', 0.0):.3f}", "W"),
@@ -76,6 +79,7 @@ def _solution_dataframe(solutions: list) -> pd.DataFrame:
                 "进口角 β1 (°)": round(fan.inlet_angle, 1),
                 "出口角 β2 (°)": round(fan.outlet_angle, 1),
                 "风量 Q (m³/h)": round(m.get("flow_rate", 0.0) * 3600.0, 2),
+                "风量 Q (CFM)": round(m.get("flow_rate", 0.0) * M3S_TO_CFM, 1),
                 "全压 (Pa)": round(m.get("total_pressure", 0.0), 1),
                 "静压 (Pa)": round(m.get("static_pressure", 0.0), 1),
                 "轴功率 (W)": round(m.get("shaft_power", 0.0), 2),
@@ -119,12 +123,20 @@ def _render_sidebar() -> dict:
 
     # —— 工况 ——
     with st.sidebar.expander("工况参数", expanded=True):
-        q_m3h = st.number_input(
-            "设计流量 Q (m³/h)", min_value=0.0, value=72.0, step=1.0,
+        q_unit = st.selectbox("设计流量单位", ["m³/h", "CFM", "m³/s"], index=0)
+        q_defaults = {"m³/h": 72.0, "CFM": 42.4, "m³/s": 0.02}
+        q_val = st.number_input(
+            f"设计流量 Q ({q_unit})", min_value=0.0, value=q_defaults[q_unit],
+            step=1.0 if q_unit != "m³/s" else 0.001,
             help="内部按 m³/s 计算",
         )
-        q_m3s = q_m3h * M3H_TO_M3S
-        st.caption(f"= {q_m3s:.5f} m³/s")
+        if q_unit == "CFM":
+            q_m3s = q_val * CFM_TO_M3S
+        elif q_unit == "m³/s":
+            q_m3s = q_val
+        else:
+            q_m3s = q_val * M3H_TO_M3S
+        st.caption(f"= {q_m3s:.5f} m³/s = {q_m3s * M3S_TO_CFM:.1f} CFM = {q_m3s * 3600.0:.1f} m³/h")
         dp_pa = st.number_input("设计静压 Δp (Pa)", min_value=0.0, value=80.0, step=1.0)
         rpm = st.number_input("转速 n (rpm)", min_value=1.0, value=3000.0, step=100.0)
         rho = st.number_input("空气密度 ρ (kg/m³)", min_value=0.01, value=1.2, step=0.01)
