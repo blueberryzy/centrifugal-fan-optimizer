@@ -50,7 +50,7 @@ def test_perf_curve_shape():
 def test_optimization_runs():
     base = FanSpec()
     op = OperatingPoint(design_flow=0.02, design_pressure=80.0,
-                        rotational_speed=3000.0, max_sound_level=58.0)
+                        rotational_speed=3000.0, max_sound_level=65.0)
     problem = ProblemSpec(
         variables=DEFAULT_VARIABLES,
         objectives=DEFAULT_OBJECTIVES,

@@ -126,7 +126,7 @@ class OperatingPoint:
     rho: float = RHO_AIR                 # 流体密度 [kg/m^3]
     mu: float = MU_AIR                   # 动力粘度 [Pa·s]
     # —— 约束预算 ——
-    max_sound_level: Optional[float] = 55.0   # 允许最大声压级(1m) [dBA]，None 表示不约束
+    max_sound_level: Optional[float] = 65.0   # 允许最大声压级(1m) [dBA]，None 表示不约束
     min_efficiency: Optional[float] = None    # 允许最低全压效率，None 表示不约束
 
     @property

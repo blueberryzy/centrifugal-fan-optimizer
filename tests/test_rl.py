@@ -20,7 +20,7 @@ from fan import optimization
 def _default_problem():
     base = FanSpec()
     op = OperatingPoint(design_flow=0.02, design_pressure=80.0,
-                        max_sound_level=58.0)
+                        max_sound_level=65.0)
     problem = ProblemSpec(
         variables=DEFAULT_VARIABLES,
         objectives=DEFAULT_OBJECTIVES,

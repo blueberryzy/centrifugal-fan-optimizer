@@ -153,28 +153,26 @@ def predict(fan: FanSpec, op: OperatingPoint,
     if dp_t_th < 0.0:
         dp_t_th = 0.0
 
-    # 6) 流量系数与效率模型
+    # 6) 全压特性（P-Q）：理论(Euler)全压随流量单调下降，再扣出口动压损失。
+    #    关阀点(Q=0)全压最高；不再把"效率钟形曲线"乘到全压上（那会导致 P-Q 先升后降）。
     phi = c_m2 / u2 if u2 > _EPS else 0.0
-    phi_d = _design_phi(beta2)
+    dp_dyn_out = 0.5 * rho * c_m2 * c_m2          # 出口动压损失，随 Q² 增长
+    dp_t = dp_t_th - dp_dyn_out
+    if dp_t < 0.0:
+        dp_t = 0.0
+
+    # 7) 水力效率：在设计流量处达峰 η_max·f_Z，Q=0 与远超设计流量时趋 0。
     eta_max = _eta_max(beta2)
     fz = _blade_count_factor(Z)
-
-    # 高斯型设计点模型
-    exp_arg = ((phi - phi_d) / _W) ** 2
-    eta_gauss = math.exp(-exp_arg) if exp_arg < 700.0 else 0.0
-
-    # 入射损失：c_m1 相对设计值的偏离（设计流量下为零）
-    c_m1_d = op.design_flow / area1 if (area1 > _EPS and op.design_flow > 0) else 0.0
-    if c_m1_d > _EPS:
-        rel_inc = (c_m1 - c_m1_d) / c_m1_d
-        eta_inc = _clamp(1.0 - _K_INC * rel_inc * rel_inc, 0.0, 1.0)
+    Q_ref = op.design_flow if op.design_flow > _EPS else _EPS
+    ratio = Q / Q_ref
+    if ratio > 0.0:
+        eta_h = eta_max * fz * ratio * math.exp(1.0 - ratio)
     else:
-        eta_inc = 1.0
+        eta_h = 0.0
+    eta_h = _clamp(eta_h, 0.0, eta_max * fz)
 
-    eta_h = _clamp(eta_max * eta_gauss * fz * eta_inc, 0.01, 0.95)
-
-    # 7) 实际全压、静压、功率、比转速
-    dp_t = dp_t_th * eta_h
+    # 8) 静压、功率、比转速
     c_out = c_m2 * 1.2                 # 简化出口速度
     dp_dyn = 0.5 * rho * c_out * c_out
     dp_s = dp_t - dp_dyn
@@ -211,12 +209,9 @@ def predict(fan: FanSpec, op: OperatingPoint,
         "sigma": _fin(sigma),
         "dp_t_th": _fin(dp_t_th),
         "phi": _fin(phi),
-        "phi_design": _fin(phi_d),
+        "q_ratio": _fin(ratio),
         "eta_max": _fin(eta_max),
-        "w": float(_W),
-        "eta_gauss": _fin(eta_gauss),
         "blade_count_factor": _fin(fz),
-        "incidence_factor": _fin(eta_inc),
         "eta_h": _fin(eta_h),
         "c_out": _fin(c_out),
         "dynamic_head": _fin(dp_dyn),

@@ -44,7 +44,7 @@ def evaluate_with_metrics(fan: FanSpec, op: OperatingPoint,
 
 
 def delivered_capacity(fan: FanSpec, op: OperatingPoint,
-                        flow_span: tuple = (0.05, 3.0), n_scan: int = 48):
+                        flow_span: tuple = (0.02, 8.0), n_scan: int = 48):
     """同转速下满足约束的最大可送达流量 Q*（优化目标的核心）。
 
     对同一几何在固定转速下扫描一组流量点，找出满足以下约束的最大流量：

@@ -127,7 +127,7 @@
       rotational_speed: 3000.0,
       rho: RHO_AIR,
       mu: MU_AIR,
-      max_sound_level: 55.0,
+      max_sound_level: 65.0,
       min_efficiency: null,
     };
   }
@@ -962,25 +962,20 @@
     if (dp_t_th < 0.0) dp_t_th = 0.0;
 
     var phi = u2 > _EPS ? c_m2 / u2 : 0.0;
-    var phi_d = _designPhi(beta2);
     var eta_max = _etaMax(beta2);
     var fz = _bladeCountFactor(Z);
 
-    var expArg = Math.pow((phi - phi_d) / _W, 2);
-    var eta_gauss = expArg < 700.0 ? Math.exp(-expArg) : 0.0;
+    // 全压：理论(Euler)全压 − 出口动压损失（P-Q 随流量单调递减，关阀点最高）
+    var dp_dyn_out = 0.5 * rho * c_m2 * c_m2;
+    var dp_t = dp_t_th - dp_dyn_out;
+    if (dp_t < 0.0) dp_t = 0.0;
 
-    var c_m1_d = (area1 > _EPS && op.design_flow > 0) ? op.design_flow / area1 : 0.0;
-    var eta_inc;
-    if (c_m1_d > _EPS) {
-      var relInc = (c_m1 - c_m1_d) / c_m1_d;
-      eta_inc = clamp(1.0 - _K_INC * relInc * relInc, 0.0, 1.0);
-    } else {
-      eta_inc = 1.0;
-    }
+    // 效率：在设计流量处达峰 eta_max·f_Z
+    var Q_ref = op.design_flow > _EPS ? op.design_flow : _EPS;
+    var ratio = Q / Q_ref;
+    var eta_h = ratio > 0.0 ? eta_max * fz * ratio * Math.exp(1.0 - ratio) : 0.0;
+    eta_h = clamp(eta_h, 0.0, eta_max * fz);
 
-    var eta_h = clamp(eta_max * eta_gauss * fz * eta_inc, 0.01, 0.95);
-
-    var dp_t = dp_t_th * eta_h;
     var c_out = c_m2 * 1.2;
     var dp_dyn = 0.5 * rho * c_out * c_out;
     var dp_s = dp_t - dp_dyn;
@@ -1007,12 +1002,9 @@
     detail.sigma = finNum(sigma);
     detail.dp_t_th = finNum(dp_t_th);
     detail.phi = finNum(phi);
-    detail.phi_design = finNum(phi_d);
+    detail.q_ratio = finNum(ratio);
     detail.eta_max = finNum(eta_max);
-    detail.w = _W;
-    detail.eta_gauss = finNum(eta_gauss);
     detail.blade_count_factor = finNum(fz);
-    detail.incidence_factor = finNum(eta_inc);
     detail.eta_h = finNum(eta_h);
     detail.c_out = finNum(c_out);
     detail.dynamic_head = finNum(dp_dyn);
@@ -1149,7 +1141,7 @@
   }
 
   function deliveredCapacity(fan, op, flowSpan, nScan) {
-    flowSpan = flowSpan || [0.05, 3.0];
+    flowSpan = flowSpan || [0.02, 8.0];
     nScan = nScan || 48;
     var q_nom = Math.max(+op.design_flow, 1e-6);
     var qs = linspace(flowSpan[0] * q_nom, flowSpan[1] * q_nom, nScan);

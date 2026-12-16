@@ -116,6 +116,19 @@ def build_op(params: dict) -> OperatingPoint:
     )
 
 
+def build_variables(params: dict) -> List[VariableSpec]:
+    """构造优化变量列表；支持 params["var_bounds"]（dict: name -> (low, high)，SI）覆盖边界。"""
+    var_bounds = params.get("var_bounds") or {}
+    variables = []
+    for v in DEFAULT_VARIABLES:
+        if v.name in var_bounds:
+            lo, hi = var_bounds[v.name]
+            variables.append(VariableSpec(v.name, float(lo), float(hi), v.vtype, v.unit))
+        else:
+            variables.append(v)
+    return variables
+
+
 def build_problem(params: dict) -> ProblemSpec:
     """根据勾选的目标与约束动态生成 ProblemSpec。
 
@@ -126,6 +139,7 @@ def build_problem(params: dict) -> ProblemSpec:
     - noise_budget:        噪音预算 dBA（<= 约束；None 表示不约束）
     - min_efficiency:      最低效率（0~1 小数；>= 约束；None 表示不约束）
     - variables:           可选，覆盖默认优化变量（默认 DEFAULT_VARIABLES）
+    - var_bounds:          可选 dict(name -> (low, high))，覆盖各变量 min/max 边界
 
     说明
     ----
@@ -136,8 +150,8 @@ def build_problem(params: dict) -> ProblemSpec:
     """
     problem = ProblemSpec()
 
-    # 优化变量
-    problem.variables = list(params.get("variables") or DEFAULT_VARIABLES)
+    # 优化变量（可带自定义边界）
+    problem.variables = list(params.get("variables") or build_variables(params))
 
     # 优化目标（多选）
     selected = params.get("objectives") or []

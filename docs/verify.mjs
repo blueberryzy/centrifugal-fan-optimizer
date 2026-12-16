@@ -29,8 +29,8 @@ const op = fc.defaultOp(); // design_flow=0.02, design_pressure=80, rpm=3000, ma
 
 // ---------- (1) 气动：predictAero ----------
 const aero = fc.predictAero(fan, op); // flow=None -> op.design_flow
-check("predictAero.total_pressure", aero.total_pressure, 143.04, 1.0);
-check("predictAero.efficiency", aero.efficiency, 0.4328, 1.0);
+check("predictAero.total_pressure", aero.total_pressure, 327.8, 1.0);
+check("predictAero.efficiency", aero.efficiency, 0.6572, 1.0);
 
 // ---------- (2) 声学：predictAcoustics ----------
 // 注意：Python 声学模块自测用的参考绩效为 total_pressure=200 Pa（非 143.04），
@@ -43,8 +43,9 @@ check("predictAcoustics.sound_pressure_level_1m", ac.sound_pressure_level_1m, 57
 check("predictAcoustics.bpf_hz", ac.bpf_hz, 550.0, 1.0);
 
 // ---------- (3) deliveredCapacity ----------
-const [qStar, metrics, feasible] = fc.deliveredCapacity(fan, op); // max_sound_level=55
-check("deliveredCapacity.Q*", qStar, 0.0437, 2.0);
+// op 默认 max_sound_level=65（与新全压匹配）
+const [qStar, metrics, feasible] = fc.deliveredCapacity(fan, op);
+check("deliveredCapacity.Q*", qStar, 0.0989, 2.0);
 if (feasible && metrics) {
   passed++;
   console.log(`PASS deliveredCapacity.feasible: true (eff=${metrics.efficiency.toFixed(4)}, Lp=${metrics.sound_pressure_level_1m.toFixed(2)} dBA)`);

@@ -40,6 +40,18 @@ M3H_TO_M3S = 1.0 / 3600.0
 M3S_TO_CFM = 2118.88
 CFM_TO_M3S = 1.0 / 2118.88
 
+# 设计变量边界元数据：(变量名, 显示标签, 单位类型, 默认最小(显示), 默认最大(显示))
+_VAR_META = [
+    ("outer_diameter", "外径 D2", "mm", 80.0, 200.0),
+    ("inner_diameter", "内径 D1", "mm", 40.0, 140.0),
+    ("blade_width", "叶宽 b", "mm", 15.0, 60.0),
+    ("blade_count", "叶片数 Z", "int", 7.0, 17.0),
+    ("inlet_angle", "进口角 β1", "deg", 10.0, 50.0),
+    ("outlet_angle", "出口角 β2", "deg", 40.0, 90.0),
+    ("blade_thickness", "叶厚 t", "mm", 0.5, 3.0),
+    ("cut_off_gap", "间隙 δ", "mm", 3.0, 15.0),
+]
+
 
 # ---------------------------------------------------------------------------
 # 结果格式化 / DataFrame 构造（不依赖 streamlit 状态）
@@ -157,7 +169,7 @@ def _render_sidebar() -> dict:
         use_noise = st.checkbox("启用噪音预算约束", value=True)
         noise_budget = None
         if use_noise:
-            noise_budget = st.number_input("噪音预算 Lp@1m (dBA)", value=55.0, step=0.5)
+            noise_budget = st.number_input("噪音预算 Lp@1m (dBA)", value=65.0, step=0.5)
         use_eff = st.checkbox("启用最低效率约束", value=False)
         min_eff = None
         if use_eff:
@@ -167,6 +179,21 @@ def _render_sidebar() -> dict:
         generations = st.number_input("代数", min_value=1, max_value=1000, value=40, step=5)
         use_rbf = st.checkbox("使用 RBF 代理模型", value=True)
         seed = st.number_input("随机种子", min_value=0, max_value=2**31 - 1, value=42, step=1)
+
+    # —— 设计变量边界（约束）——
+    with st.sidebar.expander("设计变量边界（约束）", expanded=False):
+        st.caption("限定各设计变量的取值范围；最小=最大表示固定该量")
+        var_bounds = {}
+        for name, label, unit, lo_d, hi_d in _VAR_META:
+            scale = MM_TO_M if unit == "mm" else 1.0
+            step = 0.1 if unit == "mm" else 1.0
+            c1, c2 = st.columns(2)
+            with c1:
+                lo = st.number_input(f"{label} 最小", value=float(lo_d), step=step)
+            with c2:
+                hi = st.number_input(f"{label} 最大", value=float(hi_d), step=step)
+            lo_si, hi_si = lo * scale, hi * scale
+            var_bounds[name] = (min(lo_si, hi_si), max(lo_si, hi_si))
 
     return {
         # 叶型（SI：m / deg）
@@ -195,6 +222,7 @@ def _render_sidebar() -> dict:
         "use_rbf": use_rbf,
         "seed": int(seed),
         "method": method,
+        "var_bounds": var_bounds,
     }
 
 

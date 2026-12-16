@@ -45,7 +45,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--Q", type=float, default=0.02, help="设计流量 Q [m^3/s]")
     p.add_argument("--P", type=float, default=80.0, help="设计静压 Δp [Pa]")
     p.add_argument("--rpm", type=float, default=3000.0, help="转速 n [rpm]")
-    p.add_argument("--noise-budget", type=float, default=55.0, help="噪音预算 Lp(1m) [dBA]")
+    p.add_argument("--noise-budget", type=float, default=65.0, help="噪音预算 Lp(1m) [dBA]")
     # 几何参数
     p.add_argument("--D2", type=float, default=0.120, help="叶轮外径 [m]")
     p.add_argument("--D1", type=float, default=0.060, help="叶轮内径 [m]")
