@@ -552,9 +552,9 @@ def export_blade_surfaces(params: dict, kind: str = "step",
     path = os.path.join(os.getcwd(), f"_ui_export.{ext}")
     try:
         if kind == "step":
-            export_fan_step(fan, path, n_span=n_span, n_points=n_points)
+            export_fan_step(fan, path, n_span=3, n_points=17)
         elif kind == "stl":
-            export_fan_stl(fan, path, n_span=n_span, n_points=n_points, binary=True)
+            export_fan_stl(fan, path, n_span=5, n_points=61, binary=True)
         else:
             export_csv(fan, path, n_span=n_span, n_points=n_points)
         with open(path, "rb") as f:

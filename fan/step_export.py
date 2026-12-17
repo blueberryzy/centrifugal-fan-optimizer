@@ -447,8 +447,8 @@ def export_step(fan: FanSpec, blades, filename: str) -> str:
 # ---------------------------------------------------------------------------
 # 便捷入口 + 校验
 # ---------------------------------------------------------------------------
-def export_fan_step(fan: FanSpec, filename: str, n_span: int = 5,
-                    n_points: int = 81) -> str:
+def export_fan_step(fan: FanSpec, filename: str, n_span: int = 3,
+                    n_points: int = 17) -> str:
     from .geometry import build_impeller_3d
     blades = build_impeller_3d(fan, n_span=n_span, n_points=n_points)
     return export_step(fan, blades, filename)
