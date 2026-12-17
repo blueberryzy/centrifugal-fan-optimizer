@@ -41,11 +41,15 @@ M3S_TO_CFM = 2118.88
 CFM_TO_M3S = 1.0 / 2118.88
 
 # 设计变量边界元数据：(变量名, 显示标签, 单位类型, 默认最小(显示), 默认最大(显示))
-# 注：寻优变量为"型线"相关；外形尺寸(D2/D1/叶宽/厚度/间隙)在「叶型几何参数」里作为给定设计输入固定。
+# 注：寻优变量 = 外形尺寸(D2/D1/叶宽/叶厚/叶片数) + 型线(进出口角/扭转/叶型类型)。
 _VAR_META = [
-    ("inlet_angle", "进口角 β1", "deg", 10.0, 60.0),
+    ("outer_diameter", "外径 D2", "mm", 50.0, 400.0),
+    ("inner_diameter", "内径 D1", "mm", 20.0, 300.0),
+    ("blade_width", "叶宽 b", "mm", 10.0, 100.0),
+    ("blade_thickness", "叶厚 t", "mm", 0.5, 5.0),
+    ("blade_count", "叶片数 Z", "int", 5.0, 30.0),
+    ("inlet_angle", "进口角 β1", "deg", 10.0, 70.0),
     ("outlet_angle", "出口角 β2", "deg", 40.0, 160.0),
-    ("blade_count", "叶片数 Z", "int", 7.0, 17.0),
     ("twist_angle", "扭转角 twist", "deg", -20.0, 20.0),
 ]
 
@@ -189,9 +193,8 @@ def _render_sidebar() -> dict:
         gap_mm = st.number_input("蜗壳舌部间隙 δ (mm)", min_value=0.1, value=6.0, step=0.5)
 
     # —— 设计变量边界（约束）——
-    with st.sidebar.expander("型线寻优变量边界（约束）", expanded=False):
-        st.caption("寻优对象=叶型型线；外形尺寸(D2/D1/叶宽/厚度/间隙)固定为上方输入值。"
-                   "最小=最大表示固定该量；叶型类型(arc/对数螺旋/贝塞尔/C/S)也会被寻优。")
+    with st.sidebar.expander("优化变量边界（约束）", expanded=False):
+        st.caption("外形尺寸 + 型线均参与寻优；最小=最大表示固定该量；叶型类型(arc/对数螺旋/贝塞尔/C/S)自动 5 选 1。")
         var_bounds = {}
         for name, label, unit, lo_d, hi_d in _VAR_META:
             scale = MM_TO_M if unit == "mm" else 1.0

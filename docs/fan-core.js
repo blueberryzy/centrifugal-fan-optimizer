@@ -173,9 +173,13 @@
   }
 
   var DEFAULT_VARIABLES = [
-    { name: "inlet_angle", low: 10.0, high: 60.0, vtype: "float", unit: "°" },
+    { name: "outer_diameter", low: 0.05, high: 0.40, vtype: "float", unit: "m" },
+    { name: "inner_diameter", low: 0.02, high: 0.30, vtype: "float", unit: "m" },
+    { name: "blade_width", low: 0.010, high: 0.100, vtype: "float", unit: "m" },
+    { name: "blade_thickness", low: 0.0005, high: 0.005, vtype: "float", unit: "m" },
+    { name: "blade_count", low: 5, high: 30, vtype: "int", unit: "片" },
+    { name: "inlet_angle", low: 10.0, high: 70.0, vtype: "float", unit: "°" },
     { name: "outlet_angle", low: 40.0, high: 160.0, vtype: "float", unit: "°" },
-    { name: "blade_count", low: 7, high: 17, vtype: "int", unit: "片" },
     { name: "twist_angle", low: -20.0, high: 20.0, vtype: "float", unit: "°" },
     { name: "curve_type", low: 0, high: 4, vtype: "categorical", unit: "", options: CURVE_TYPES.slice() },
   ];
@@ -1695,7 +1699,7 @@
       try {
         if (mode === "fixed_point") {
           metrics = evaluateWithMetrics(fan, op);
-          feasible = metrics.static_pressure + 1e-6 >= op.design_pressure;
+          feasible = Math.abs(metrics.static_pressure - op.design_pressure) / Math.max(op.design_pressure, 1e-9) <= 0.15;
           if (op.max_sound_level != null && metrics.sound_pressure_level_1m > op.max_sound_level) feasible = false;
           if (op.min_efficiency != null && metrics.efficiency < op.min_efficiency) feasible = false;
         } else {

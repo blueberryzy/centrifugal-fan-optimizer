@@ -27,12 +27,12 @@ def test_vector_roundtrip():
     f2 = f.from_vector(v, DEFAULT_VARIABLES)
     assert f2.blade_count == 7
     assert abs(f2.outlet_angle - 50.0) < 1e-9
-    # int 变量四舍五入（blade_count 是 index 2）
-    v[2] = 11.4
+    # int 变量四舍五入（blade_count 是 index 4）
+    v[4] = 11.4
     f3 = f.from_vector(v, DEFAULT_VARIABLES)
     assert f3.blade_count == 11
-    # categorical 变量映射（curve_type 是 index 4，options=(arc,log_spiral,bezier,c,s)）
-    v[4] = 3.2
+    # categorical 变量映射（curve_type 是 index 8，options=(arc,log_spiral,bezier,c,s)）
+    v[8] = 3.2
     f4 = f.from_vector(v, DEFAULT_VARIABLES)
     assert f4.curve_type == "c"
 

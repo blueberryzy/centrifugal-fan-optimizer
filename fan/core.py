@@ -296,11 +296,16 @@ class ProblemSpec:
 # ---------------------------------------------------------------------------
 # 默认优化问题：同转速、同噪音预算下最大化风量/效率
 # ---------------------------------------------------------------------------
-# 寻优变量 = 叶型型线（进出口角 / 叶片数 / 3D 扭转 / 叶型类型）；外形尺寸(D2/D1/叶宽/厚度/间隙)作为给定设计输入。
+# 寻优变量 = 外形尺寸(D2/D1/叶宽/叶厚/叶片数) + 叶型型线(进出口角/3D扭转/叶型类型)。
+# 各变量边界可在 UI 里覆盖；叶型类型为离散 5 选 1。
 DEFAULT_VARIABLES = [
-    VariableSpec("inlet_angle", 10.0, 60.0, "float", "°"),
+    VariableSpec("outer_diameter", 0.05, 0.40, "float", "m"),
+    VariableSpec("inner_diameter", 0.02, 0.30, "float", "m"),
+    VariableSpec("blade_width", 0.01, 0.10, "float", "m"),
+    VariableSpec("blade_thickness", 0.0005, 0.005, "float", "m"),
+    VariableSpec("blade_count", 5, 30, "int", "片"),
+    VariableSpec("inlet_angle", 10.0, 70.0, "float", "°"),
     VariableSpec("outlet_angle", 40.0, 160.0, "float", "°"),
-    VariableSpec("blade_count", 7, 17, "int", "片"),
     VariableSpec("twist_angle", -20.0, 20.0, "float", "°"),
     VariableSpec("curve_type", 0, 4, "categorical", "", options=list(CURVE_TYPES)),
 ]

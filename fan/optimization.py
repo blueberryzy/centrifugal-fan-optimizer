@@ -600,7 +600,9 @@ def _make_true_eval(base_fan, op, problem: ProblemSpec, mode: str = "max_flow"):
         try:
             if mode == "fixed_point":
                 metrics = performance_module.evaluate_with_metrics(fan, op)
-                feasible = bool(metrics["static_pressure"] + 1e-6 >= op.design_pressure)
+                dp_s = metrics["static_pressure"]
+                rel_err = abs(dp_s - op.design_pressure) / max(op.design_pressure, 1e-9)
+                feasible = bool(rel_err <= 0.15)   # 静压与目标工作点匹配（±15%）
                 if op.max_sound_level is not None and metrics["sound_pressure_level_1m"] > op.max_sound_level:
                     feasible = False
                 if op.min_efficiency is not None and metrics["efficiency"] < op.min_efficiency:
