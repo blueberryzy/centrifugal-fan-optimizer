@@ -67,6 +67,29 @@ def test_build_blade_3d():
     assert ang > 1e-3, "扭转角>0 时应产生展向扭转"
 
 
+def test_build_blade_3d_outlet_angle_twist():
+    """twist 线性分布 β(s)=β+twist·s：hub(0) 与 shroud(1) 截面出口角 β2 之差 ≈ twist。"""
+    twist = 15.0
+    f = FanSpec(twist_angle=twist, curve_type="arc")
+    b3d = geometry.build_blade_3d(f, n_span=2, n_points=161)
+
+    def outlet_beta(camber_xy):
+        # 出口点（最外半径处）切线方向 → 安装角 β2（有限差分，弧线 161 点足够光滑）
+        p = camber_xy[-1]
+        pm = camber_xy[-2]
+        t = p - pm
+        t = t / np.linalg.norm(t)
+        return geometry._blade_angles_deg(p[None, :], t[None, :])[0]
+
+    beta_hub = outlet_beta(b3d.camber[0, :, :2])
+    beta_shroud = outlet_beta(b3d.camber[-1, :, :2])
+    dbeta = beta_shroud - beta_hub
+    assert abs(dbeta - twist) < 1.0, (
+        f"出口角 β2 之差应 ≈ twist({twist}°)，实测 hub={beta_hub:.3f}° "
+        f"shroud={beta_shroud:.3f}° 差={dbeta:.3f}°"
+    )
+
+
 def test_step_stl_export():
     f = FanSpec(twist_angle=10.0)
     b3d = geometry.build_blade_3d(f, n_span=5, n_points=41)

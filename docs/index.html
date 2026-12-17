@@ -122,6 +122,13 @@
       <div class="field"><label>代数</label><input type="number" id="generations" value="40" step="5" min="1" max="1000"></div>
       <div class="checkbox"><input type="checkbox" id="useRbf" checked> 使用 RBF 代理模型</div>
       <div class="field"><label>随机种子</label><input type="number" id="seed" value="42" step="1" min="0"></div>
+      <div class="field"><label>扭转角边界（°）</label>
+        <span style="display:flex;gap:6px">
+          <input type="number" id="twistMin" value="-20" step="1" style="flex:1" title="最小">
+          <input type="number" id="twistMax" value="20" step="1" style="flex:1" title="最大">
+        </span>
+      </div>
+      <p class="hint">扭转角边界（°）：寻优时覆盖 twist 变量上下界；仅当 twistMin &lt; twistMax 时生效，否则回退默认 [-20, 20]。</p>
       <p class="hint">优化即：同转速、同噪音预算下最大化可送达风量（含静压/效率约束）；固定工作点模式在给定流量下寻优效率/噪音。</p>
     </div>
 
@@ -386,6 +393,20 @@
     return null;
   }
 
+  function twistBoundsVariables() {
+    // 网页版 twist 边界可编辑：克隆 DEFAULT_VARIABLES 并覆盖 twist_angle 的 low/high。
+    // 仅当 twistMin < twistMax 时生效；否则回退默认 [-20, 20]。不改动 fan-core.js 常量本身。
+    var tMin = +document.getElementById("twistMin").value;
+    var tMax = +document.getElementById("twistMax").value;
+    var use = Number.isFinite(tMin) && Number.isFinite(tMax) && tMin < tMax;
+    var lo = use ? tMin : -20.0;
+    var hi = use ? tMax : 20.0;
+    return F.DEFAULT_VARIABLES.map(function (v) {
+      if (v.name !== "twist_angle") return v;
+      return { name: v.name, low: lo, high: hi, vtype: v.vtype, unit: v.unit };
+    });
+  }
+
   function makeEvalFn(baseFan, op, problem, mode) {
     var variables = problem.variables, nObj = problem.objectives.length;
     var constraints = [];
@@ -468,12 +489,12 @@
     function curveName(ct) {
       return ct === "arc" ? "圆弧" : ct === "log_spiral" ? "对数螺旋" : ct === "bezier" ? "贝塞尔" : ct === "c" ? "C型(前弯)" : "S型(反曲)";
     }
-    var html = "<h2>最优方案表</h2><table><tr><th>#</th><th>叶型</th><th>D2(mm)</th><th>D1(mm)</th><th>Z</th><th>β1°</th><th>β2°</th><th>Q(" + qUnitLabel + ")</th><th>静压(Pa)</th><th>效率%</th><th>Lp(dBA)</th></tr>";
+    var html = "<h2>最优方案表</h2><table><tr><th>#</th><th>叶型</th><th>D2(mm)</th><th>D1(mm)</th><th>Z</th><th>β1°</th><th>β2°</th><th>twist(°)</th><th>Q(" + qUnitLabel + ")</th><th>静压(Pa)</th><th>效率%</th><th>Lp(dBA)</th></tr>";
     for (var i = 0; i < sols.length; i++) {
       var f = sols[i].fan, mm = sols[i].metrics;
       html += "<tr><td>" + (i + 1) + "</td><td>" + curveName(f.curve_type) +
         "</td><td>" + fmt(f.outer_diameter * 1000, 1) + "</td><td>" + fmt(f.inner_diameter * 1000, 1) + "</td><td>" + f.blade_count +
-        "</td><td>" + fmt(f.inlet_angle, 1) + "</td><td>" + fmt(f.outlet_angle, 1) + "</td><td>" + qfmt(mm.flow_rate) +
+        "</td><td>" + fmt(f.inlet_angle, 1) + "</td><td>" + fmt(f.outlet_angle, 1) + "</td><td>" + fmt(f.twist_angle, 1) + "</td><td>" + qfmt(mm.flow_rate) +
         "</td><td>" + fmt(mm.static_pressure, 1) + "</td><td>" + fmt(mm.efficiency * 100, 1) + "</td><td>" + fmt(mm.sound_pressure_level_1m, 1) + "</td></tr>";
     }
     html += "</table>";
@@ -503,7 +524,7 @@
       objectivesForOpt = [{ key: "_pressure_error", maximize: true, label: "静压匹配" }].concat(objectivesForOpt);
     }
     var problem = {
-      variables: F.DEFAULT_VARIABLES,
+      variables: twistBoundsVariables(),
       objectives: objectivesForOpt,
       constraints: [{ key: "static_pressure", threshold: 0, op: ">=", label: "静压≥设计值" }],
     };

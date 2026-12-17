@@ -87,6 +87,7 @@ def _solution_dataframe(solutions: list) -> pd.DataFrame:
                 "叶片数 Z": int(fan.blade_count),
                 "进口角 β1 (°)": round(fan.inlet_angle, 1),
                 "出口角 β2 (°)": round(fan.outlet_angle, 1),
+                "扭转角 twist (°)": round(fan.twist_angle, 1),
                 "风量 Q (m³/h)": round(m.get("flow_rate", 0.0) * 3600.0, 2),
                 "风量 Q (CFM)": round(m.get("flow_rate", 0.0) * M3S_TO_CFM, 1),
                 "全压 (Pa)": round(m.get("total_pressure", 0.0), 1),

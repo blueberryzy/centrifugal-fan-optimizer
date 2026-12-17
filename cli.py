@@ -142,6 +142,7 @@ def _metric_table_html(title: str, fan: FanSpec, metrics: dict) -> str:
         ("叶片数 Z", str(int(fan.blade_count))),
         ("进口角 β1 [°]", num(fan.inlet_angle)),
         ("出口角 β2 [°]", num(fan.outlet_angle)),
+        ("扭转角 twist [°]", num(fan.twist_angle)),
         ("叶厚 t [m]", num(fan.blade_thickness, 5)),
         ("蜗壳间隙 δ [m]", num(fan.cut_off_gap, 5)),
     ]
