@@ -1040,21 +1040,22 @@
     var eta_max = _etaMax(beta2);
     var fz = _bladeCountFactor(Z);
 
-    // 全压：理论(Euler)全压 − 出口动压损失（P-Q 随流量单调递减，关阀点最高）
-    var dp_dyn_out = 0.5 * rho * c_m2 * c_m2;
-    var dp_t = dp_t_th - dp_dyn_out;
+    // 全压：Euler 理论全压 × 水力效率（η_hyd 平缓，量级正确）
+    var eta_hyd = clamp(eta_max * fz, 0.3, 0.95);
+    var dp_t = dp_t_th * eta_hyd;
     if (dp_t < 0.0) dp_t = 0.0;
 
-    // 效率：在设计流量处达峰 eta_max·f_Z
+    // 静压 = 全压 − 出口动压（绝对速度，含切向分量 cu2）
+    var c_out = Math.sqrt(c_m2 * c_m2 + cu2 * cu2);
+    var dp_dyn = 0.5 * rho * c_out * c_out;
+    var dp_s = dp_t - dp_dyn;
+    if (dp_s < 0.0) dp_s = 0.0;
+
+    // 全压效率：在设计流量处达峰 eta_max·f_Z
     var Q_ref = op.design_flow > _EPS ? op.design_flow : _EPS;
     var ratio = Q / Q_ref;
     var eta_h = ratio > 0.0 ? eta_max * fz * ratio * Math.exp(1.0 - ratio) : 0.0;
     eta_h = clamp(eta_h, 0.0, eta_max * fz);
-
-    var c_out = c_m2 * 1.2;
-    var dp_dyn = 0.5 * rho * c_out * c_out;
-    var dp_s = dp_t - dp_dyn;
-    if (dp_s < 0.0) dp_s = 0.0;
 
     var p_hyd = dp_t * Q;
     var p_shaft = eta_h > _EPS ? p_hyd / eta_h : 0.0;
@@ -1117,7 +1118,7 @@
   var TONAL_GAP_EXP = 0.8;
 
   var _A_FREQS = [31.5, 63.0, 125.0, 250.0, 500.0, 1000.0, 2000.0, 4000.0, 8000.0, 16000.0];
-  var _A_DB = [-9.0, -7.0, -5.0, -2.5, 0.0, 2.0, 4.0, 1.0, -3.0, -7.0];
+  var _A_DB = [-39.4, -26.2, -16.1, -8.6, -3.2, 0.0, 1.2, 1.0, -1.1, -6.6];
   var _A_FREQS_LOG = _A_FREQS.map(function (f) { return Math.log10(f); });
 
   var _Q_MIN = 1e-6;
