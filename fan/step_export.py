@@ -311,6 +311,31 @@ class _StepWriter:
     def manifold_solid(self, shell_id) -> int:
         return self.emit(f"MANIFOLD_SOLID_BREP('',#{shell_id})")
 
+    def direction(self, vec) -> int:
+        v = np.asarray(vec, dtype=float)
+        n = float(np.linalg.norm(v))
+        v = v / n if n > 1e-12 else np.array([0.0, 0.0, 1.0])
+        return self.emit(f"DIRECTION('',({_f(v[0])},{_f(v[1])},{_f(v[2])}))")
+
+    def vector(self, dir_id, length) -> int:
+        return self.emit(f"VECTOR('',#{dir_id},{_f(length)})")
+
+    def line(self, pt_id, p1, p2) -> int:
+        d = np.asarray(p2, dtype=float) - np.asarray(p1, dtype=float)
+        length = float(np.linalg.norm(d))
+        dir_id = self.direction(d)
+        vec_id = self.vector(dir_id, length)
+        return self.emit(f"LINE('',#{pt_id},#{vec_id})")
+
+    def plane(self, loc_pt_id, normal, ref) -> int:
+        axis_id = self.direction(normal)
+        ref_id = self.direction(ref)
+        ap = self.emit(f"AXIS2_PLACEMENT_3D('',#{loc_pt_id},#{axis_id},#{ref_id})")
+        return self.emit(f"PLANE('',#{ap})")
+
+    def faceted_brep(self, shell_id) -> int:
+        return self.emit(f"FACETED_BREP('',#{shell_id})")
+
     def brep_shape(self, item_id, ctx_id) -> int:
         return self.emit(f"ADVANCED_BREP_SHAPE_REPRESENTATION('',(#{item_id}),#{ctx_id})")
 
@@ -333,91 +358,79 @@ def _step_context(w: _StepWriter) -> int:
 
 
 def export_step(fan: FanSpec, blades, filename: str) -> str:
-    """导出 STEP（AP214 封闭实体 MANIFOLD_SOLID_BREP，单位毫米）。blades 为 Blade3D 或叶片列表（整叶轮）。"""
+    """导出 STEP（AP214 FACETED_BREP 三角面片实体，单位毫米）。
+
+    用 FACETED_BREP（平面三角面 + 直线边）表示封闭实体，兼容性与通用性最好，
+    中望3D / SolidWorks / Fusion / FreeCAD 等均可直接识别为实体。
+    blades 为 Blade3D 或叶片列表（整叶轮）。
+    """
     _ensure_dir(filename)
     blades = _as_blade_list(blades)
-    grids = face_grids_multi(blades)
+
+    # 已定向（外法向一致）、封闭的三角形网格
+    verts, faces = build_mesh(blades)
+    verts_mm = verts * _MM
 
     w = _StepWriter()
-
-    # 1) 上下文
     ctx_id = _step_context(w)
 
-    # 2) 顶点去重，收集所有点
+    # 1) 顶点 -> CARTESIAN_POINT（去重）
     pt_map: Dict[tuple, int] = {}
-    for _name, g in grids:
-        for p in g.reshape(-1, 3):
-            key = tuple(round(float(v) * _MM, _TOL_DEC) for v in p)
-            if key not in pt_map:
-                pt_map[key] = w.point(p[0] * _MM, p[1] * _MM, p[2] * _MM)
+    for p in verts_mm:
+        key = tuple(round(float(v), _TOL_DEC) for v in p)
+        if key not in pt_map:
+            pt_map[key] = w.point(p[0], p[1], p[2])
+    v_pid = [pt_map[tuple(round(float(v), _TOL_DEC) for v in p)] for p in verts_mm]
 
-    def to_idgrid(g: np.ndarray) -> np.ndarray:
-        V, U, _ = g.shape
-        out = np.empty((V, U), dtype=object)
-        for i in range(V):
-            for j in range(U):
-                key = tuple(round(float(v) * _MM, _TOL_DEC) for v in g[i, j])
-                out[i, j] = pt_map[key]
-        return out
+    # 2) VERTEX_POINT
+    vertex_registry: Dict[int, int] = {}
 
-    # 3) 面的 id 网格与四条边
-    face_idgrids = [(name, to_idgrid(g)) for name, g in grids]
+    def vertex_for(pid: int) -> int:
+        if pid not in vertex_registry:
+            vertex_registry[pid] = w.vertex_point(pid)
+        return vertex_registry[pid]
 
-    def sides(idg) -> List[List[int]]:
-        V, U = idg.shape
-        return [
-            [int(idg[0, j]) for j in range(U)],               # v-min (+u)
-            [int(idg[i, -1]) for i in range(V)],              # u-max (+v)
-            [int(idg[-1, j]) for j in range(U - 1, -1, -1)],  # v-max (-u)
-            [int(idg[i, 0]) for i in range(V - 1, -1, -1)],   # u-min (-v)
-        ]
-
-    # 4) 共享边注册（按排序后的点 id 集合作为键）
+    # 3) 共享边注册（LINE 边）
     edge_registry: Dict[tuple, dict] = {}
-    vertex_registry: Dict[int, int] = {}  # 端点 point id -> VERTEX_POINT id
 
-    def vertex_for(pt_id: int) -> int:
-        if pt_id not in vertex_registry:
-            vertex_registry[pt_id] = w.vertex_point(pt_id)
-        return vertex_registry[pt_id]
-
-    def edge_for(side: List[int]) -> Tuple[int, str]:
-        key = tuple(sorted(side))
+    def edge_for(i1: int, i2: int) -> Tuple[int, str]:
+        v1 = vertex_for(v_pid[i1])
+        v2 = vertex_for(v_pid[i2])
+        key = (min(v1, v2), max(v1, v2))
         if key not in edge_registry:
-            v0 = vertex_for(side[0])
-            v1 = vertex_for(side[-1])
-            curve = w.bspline_curve_deg1(side)
-            edge = w.edge_curve(v0, v1, curve)
-            edge_registry[key] = dict(ids=tuple(side), edge=edge)
+            line_id = w.line(v_pid[i1], verts_mm[i1], verts_mm[i2])
+            edge_id = w.edge_curve(v1, v2, line_id)
+            edge_registry[key] = dict(canon=(v1, v2), edge=edge_id)
         rec = edge_registry[key]
-        orient = ".T." if list(side) == list(rec["ids"]) else ".F."
+        orient = ".T." if (v1, v2) == rec["canon"] else ".F."
         return rec["edge"], orient
 
-    # 5) 逐面生成 ADVANCED_FACE（封闭实体：法向朝外）
-    all_pts = np.concatenate([g.reshape(-1, 3) for _name, g in grids], axis=0)
-    center = all_pts.mean(axis=0)
+    # 4) 逐三角形生成 FACETED_BREP 的 ADVANCED_FACE
     face_ids: List[int] = []
-    for (name, g), (_nm, idg) in zip(grids, face_idgrids):
-        surf_id = w.bspline_surface_deg1(idg)
+    for tri in faces:
+        a, b, c = int(tri[0]), int(tri[1]), int(tri[2])
+        pa, pb, pc = verts_mm[a], verts_mm[b], verts_mm[c]
+        normal = np.cross(pb - pa, pc - pa)          # 已朝外
+        plane_id = w.plane(v_pid[a], normal, pb - pa)
         oe_ids = []
-        for side in sides(idg):
-            edge_id, orient = edge_for(side)
-            oe_ids.append(w.oriented_edge(edge_id, orient))
+        for i1, i2 in ((a, b), (b, c), (c, a)):
+            eid, orient = edge_for(i1, i2)
+            oe_ids.append(w.oriented_edge(eid, orient))
         loop_id = w.edge_loop(oe_ids)
         bound_id = w.face_outer_bound(loop_id)
-        face_ids.append(w.advanced_face(surf_id, bound_id, _face_sense(g, center)))
+        face_ids.append(w.advanced_face(plane_id, bound_id, ".T."))
 
-    # 6) 封闭实体与表示
+    # 5) 封闭实体
     shell_id = w.closed_shell(face_ids)
-    solid_id = w.manifold_solid(shell_id)
+    solid_id = w.faceted_brep(shell_id)
     w.brep_shape(solid_id, ctx_id)
 
     body = "\n".join(w.lines)
     text = (
         "ISO-10303-21;\n"
         "HEADER;\n"
-        "FILE_DESCRIPTION(('centrifugal fan blade surfaces'),'2;1');\n"
-        "FILE_NAME('fan_blade.stp','2026-12-16T00:00:00',"
+        "FILE_DESCRIPTION(('centrifugal fan impeller solid (faceted)'),'2;1');\n"
+        "FILE_NAME('fan_impeller.stp','2026-12-17T00:00:00',"
         "('centrifugal-fan-optimizer'),(''),'','','');\n"
         "FILE_SCHEMA(('AUTOMOTIVE_DESIGN'));\n"
         "ENDSEC;\n"
@@ -535,8 +548,8 @@ def validate_step(text: str) -> Tuple[bool, List[str]]:
     missing = sorted(refs - defined)
     if missing:
         errors.append(f"引用了未定义实体：{missing[:12]}{'...' if len(missing) > 12 else ''}")
-    for need in ("B_SPLINE_SURFACE_WITH_KNOTS", "ADVANCED_FACE", "CLOSED_SHELL",
-                 "MANIFOLD_SOLID_BREP", "ADVANCED_BREP_SHAPE_REPRESENTATION"):
+    for need in ("PLANE", "LINE", "ADVANCED_FACE", "CLOSED_SHELL",
+                 "FACETED_BREP", "ADVANCED_BREP_SHAPE_REPRESENTATION"):
         if need not in text:
             errors.append(f"缺少实体 {need}")
     return (len(errors) == 0), errors

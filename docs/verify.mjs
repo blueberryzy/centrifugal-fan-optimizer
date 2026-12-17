@@ -150,9 +150,30 @@ if (stepVal.ok) {
 function countIn(text, needle) {
   return (text.match(new RegExp(needle, "g")) || []).length;
 }
-check("STEP B_SPLINE_SURFACE_WITH_KNOTS", countIn(stepText, "B_SPLINE_SURFACE_WITH_KNOTS"), 6, 0);
-check("STEP ADVANCED_FACE", countIn(stepText, "ADVANCED_FACE"), 6, 0);
-check("STEP EDGE_CURVE", countIn(stepText, "EDGE_CURVE"), 12, 0);
+const facetBrep = countIn(stepText, "FACETED_BREP");
+if (facetBrep >= 1) {
+  passed++;
+  console.log(`PASS STEP FACETED_BREP>=1: ${facetBrep}`);
+} else {
+  failures++;
+  console.error(`FAIL STEP FACETED_BREP>=1: ${facetBrep}`);
+}
+const closedShell = countIn(stepText, "CLOSED_SHELL");
+if (closedShell >= 1) {
+  passed++;
+  console.log(`PASS STEP CLOSED_SHELL>=1: ${closedShell}`);
+} else {
+  failures++;
+  console.error(`FAIL STEP CLOSED_SHELL>=1: ${closedShell}`);
+}
+const advFace = countIn(stepText, "ADVANCED_FACE");
+if (advFace > 0) {
+  passed++;
+  console.log(`PASS STEP ADVANCED_FACE>0: ${advFace}`);
+} else {
+  failures++;
+  console.error(`FAIL STEP ADVANCED_FACE>0: ${advFace}`);
+}
 
 // ---------- (8) STL 导出 ----------
 const stlText = fc.generateSTL(fanT, b3d, true);

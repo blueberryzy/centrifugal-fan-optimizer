@@ -575,12 +575,13 @@ def _constraints_for_op(op, problem: ProblemSpec) -> List[Constraint]:
     return constraints
 
 
-def _make_true_eval(base_fan, op, problem: ProblemSpec):
+def _make_true_eval(base_fan, op, problem: ProblemSpec, mode: str = "max_flow"):
     """构造真实评估函数 true_eval(x_norm) -> (objectives, cv)。
 
     封装逻辑（NSGA-II 与 REINFORCE 共用，保证语义一致）：
     1) base_fan.from_vector(decode_vector(x_norm)) 解码为 fan；
-    2) fan.performance.delivered_capacity(fan, op) 扫描流量求最大可送达 Q*；
+    2) mode="max_flow"：fan.performance.delivered_capacity(fan, op) 扫描流量求最大可送达 Q*；
+       mode="fixed_point"：在固定设计流量 op.design_flow 下评估（风量固定，寻优效率/噪音等）；
        - 几何非法 / 不可行：objectives=全零向量（最差）、cv=10.0（异常给 +inf）；
        - 可行：objectives[i] = problem.objectives[i].sens(metrics[key])（越大越优）；
     3) cv 用 fan.performance.violation(metrics, 覆盖阈值后的约束) 计算。
@@ -597,7 +598,15 @@ def _make_true_eval(base_fan, op, problem: ProblemSpec):
         if len(fan.validate()) > 0:
             return np.zeros(n_obj), 10.0
         try:
-            _q_star, metrics, feasible = performance_module.delivered_capacity(fan, op)
+            if mode == "fixed_point":
+                metrics = performance_module.evaluate_with_metrics(fan, op)
+                feasible = bool(metrics["static_pressure"] + 1e-6 >= op.design_pressure)
+                if op.max_sound_level is not None and metrics["sound_pressure_level_1m"] > op.max_sound_level:
+                    feasible = False
+                if op.min_efficiency is not None and metrics["efficiency"] < op.min_efficiency:
+                    feasible = False
+            else:
+                _q_star, metrics, feasible = performance_module.delivered_capacity(fan, op)
         except Exception:
             return np.zeros(n_obj), float("inf")
         if metrics is None or not feasible:
@@ -615,7 +624,8 @@ def run_optimization(base_fan, op, problem: ProblemSpec,
                      pop_size: int = 80, generations: int = 80,
                      use_surrogate: bool = False, seed: int = 0,
                      verbose: bool = True,
-                     progress_cb: Optional[Callable] = None) -> OptimizationResult:
+                     progress_cb: Optional[Callable] = None,
+                     mode: str = "max_flow") -> OptimizationResult:
     """用真实性能评估做多目标优化（同转速、同噪音预算下风量最大化）。
 
     参数
@@ -644,7 +654,7 @@ def run_optimization(base_fan, op, problem: ProblemSpec,
     op.min_efficiency 非 None 时追加 efficiency >= min_efficiency。
     """
     n_obj = len(problem.objectives)
-    true_eval = _make_true_eval(base_fan, op, problem)
+    true_eval = _make_true_eval(base_fan, op, problem, mode=mode)
 
     cache = {}
 
@@ -746,7 +756,8 @@ def run_rl_optimization(base_fan, op, problem: ProblemSpec,
                         pop_size: int = 24, generations: int = 80,
                         lr: float = 0.08, seed: int = 0,
                         verbose: bool = True,
-                        progress_cb: Optional[Callable] = None) -> OptimizationResult:
+                        progress_cb: Optional[Callable] = None,
+                        mode: str = "max_flow") -> OptimizationResult:
     """用 REINFORCE 策略梯度做单目标（标量化）优化，与 NSGA-II 并列。
 
     算法（连续动作空间 = 归一化设计向量 x ∈ [0,1]^d）：
@@ -785,7 +796,7 @@ def run_rl_optimization(base_fan, op, problem: ProblemSpec,
         raise ValueError("problem 至少需要一个目标（用于构造标量奖励）")
 
     rng = np.random.default_rng(seed)
-    true_eval = _make_true_eval(base_fan, op, problem)
+    true_eval = _make_true_eval(base_fan, op, problem, mode=mode)
 
     # 等权：每个目标贡献 1/n_obj，使可行个体的奖励落在 [0,1] 区间。
     weights = np.full(n_obj, 1.0 / n_obj, dtype=float)

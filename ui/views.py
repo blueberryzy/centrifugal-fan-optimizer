@@ -423,7 +423,7 @@ def _rebuild_pareto_solutions(base_fan: FanSpec, op: OperatingPoint,
 
 
 def run_optimize(params: dict, progress_cb: Optional[Callable[[dict], None]] = None,
-                 method: str = "nsga2"):
+                 method: str = "nsga2", mode: str = "max_flow"):
     """运行优化，返回 fan.optimization.run_optimization 的结果对象。
 
     返回的 OptimizationResult 上会附加一个 ``solutions`` 属性（list[dict]，
@@ -453,7 +453,7 @@ def run_optimize(params: dict, progress_cb: Optional[Callable[[dict], None]] = N
         fn = getattr(opt, "run_rl_optimization", None)
         if fn is None:
             raise RuntimeError("fan.optimization 缺少 run_rl_optimization 函数")
-        kwargs = dict(pop_size=pop_size, generations=generations, seed=seed, verbose=False)
+        kwargs = dict(pop_size=pop_size, generations=generations, seed=seed, verbose=False, mode=mode)
         if progress_cb is not None:
             kwargs["progress_cb"] = progress_cb
         result = fn(fan0, op_for_opt, problem, **kwargs)
@@ -467,6 +467,7 @@ def run_optimize(params: dict, progress_cb: Optional[Callable[[dict], None]] = N
             use_surrogate=use_surrogate,
             seed=seed,
             verbose=False,
+            mode=mode,
         )
         if progress_cb is not None:
             try:

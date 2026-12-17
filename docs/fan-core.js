@@ -818,6 +818,32 @@
   _StepWriter.prototype.closedShell = function (faceIds) { return this.emit("CLOSED_SHELL('',(" + faceIds.map(function (i) { return "#" + i; }).join(",") + "))"); };
   _StepWriter.prototype.manifoldSolid = function (shellId) { return this.emit("MANIFOLD_SOLID_BREP('',#" + shellId + ")"); };
   _StepWriter.prototype.brepShape = function (shellId, ctxId) { return this.emit("ADVANCED_BREP_SHAPE_REPRESENTATION('',(#" + shellId + "),#" + ctxId + ")"); };
+  _StepWriter.prototype.direction = function (vec) {
+    var n = Math.hypot(vec[0], vec[1], vec[2]);
+    var x, y, z;
+    if (n > 1e-12) { x = vec[0] / n; y = vec[1] / n; z = vec[2] / n; }
+    else { x = 0.0; y = 0.0; z = 1.0; }
+    return this.emit("DIRECTION('',(" + _fmtG(x, 9) + "," + _fmtG(y, 9) + "," + _fmtG(z, 9) + "))");
+  };
+  _StepWriter.prototype.vector = function (dirId, length) {
+    return this.emit("VECTOR('',#" + dirId + "," + _fmtG(length, 9) + ")");
+  };
+  _StepWriter.prototype.line = function (ptId, p1, p2) {
+    var d = [p2[0] - p1[0], p2[1] - p1[1], p2[2] - p1[2]];
+    var length = Math.hypot(d[0], d[1], d[2]);
+    var dirId = this.direction(d);
+    var vecId = this.vector(dirId, length);
+    return this.emit("LINE('',#" + ptId + ",#" + vecId + ")");
+  };
+  _StepWriter.prototype.plane = function (locPtId, normal, ref) {
+    var axisId = this.direction(normal);
+    var refId = this.direction(ref);
+    var ap = this.emit("AXIS2_PLACEMENT_3D('',#" + locPtId + ",#" + axisId + ",#" + refId + ")");
+    return this.emit("PLANE('',#" + ap + ")");
+  };
+  _StepWriter.prototype.facetedBrep = function (shellId) {
+    return this.emit("FACETED_BREP('',#" + shellId + ")");
+  };
 
   function _stepContext(w) {
     var u = w.emit("(LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.MILLI.,.METRE.))");
@@ -847,103 +873,79 @@
   }
 
   function generateStep(fan, blades) {
-    var lst = _asBladeList(blades);
-    var grids = faceGridsMulti(lst);
+    // 已定向（外法向一致）、封闭的三角形网格（单位：米）
+    var mesh = buildMesh(blades);
+    var verts = mesh.verts, faces = mesh.faces;
+    var vertsMm = verts.map(function (p) { return [p[0] * _MM, p[1] * _MM, p[2] * _MM]; });
+
     var w = new _StepWriter();
     var ctxId = _stepContext(w);
 
+    // 1) 顶点 -> CARTESIAN_POINT（去重）
+    function vkey(p) {
+      return _roundN(p[0], _TOL_DEC) + "," + _roundN(p[1], _TOL_DEC) + "," + _roundN(p[2], _TOL_DEC);
+    }
     var ptMap = {};
-    function pkey(p) {
-      return _roundN(p[0] * _MM, _TOL_DEC) + "," + _roundN(p[1] * _MM, _TOL_DEC) + "," + _roundN(p[2] * _MM, _TOL_DEC);
+    for (var i = 0; i < vertsMm.length; i++) {
+      var p = vertsMm[i];
+      var k = vkey(p);
+      if (!(k in ptMap)) ptMap[k] = w.point(p[0], p[1], p[2]);
     }
-    for (var gi = 0; gi < grids.length; gi++) {
-      var g = grids[gi][1];
-      for (var i = 0; i < g.length; i++) {
-        for (var j = 0; j < g[i].length; j++) {
-          var p = g[i][j];
-          var k = pkey(p);
-          if (!(k in ptMap)) ptMap[k] = w.point(p[0] * _MM, p[1] * _MM, p[2] * _MM);
-        }
-      }
-    }
+    var vPid = vertsMm.map(function (p) { return ptMap[vkey(p)]; });
 
-    function toIdgrid(g) {
-      var V = g.length, U = g[0].length;
-      var out = [];
-      for (var i = 0; i < V; i++) {
-        var row = [];
-        for (var j = 0; j < U; j++) row.push(ptMap[pkey(g[i][j])]);
-        out.push(row);
-      }
-      return out;
-    }
-
-    var faceIdgrids = grids.map(function (ng) { return [ng[0], toIdgrid(ng[1])]; });
-
-    function sides(idg) {
-      var V = idg.length, U = idg[0].length;
-      var bottom = [], right = [], top = [], left = [];
-      for (var j = 0; j < U; j++) { bottom.push(idg[0][j]); top.push(idg[V - 1][U - 1 - j]); }
-      for (var i = 0; i < V; i++) { right.push(idg[i][U - 1]); left.push(idg[V - 1 - i][0]); }
-      return [bottom, right, top, left];
-    }
-
-    var edgeRegistry = {};
+    // 2) VERTEX_POINT
     var vertexRegistry = {};
-    function vertexFor(ptId) {
-      if (!(ptId in vertexRegistry)) vertexRegistry[ptId] = w.vertexPoint(ptId);
-      return vertexRegistry[ptId];
+    function vertexFor(pid) {
+      if (!(pid in vertexRegistry)) vertexRegistry[pid] = w.vertexPoint(pid);
+      return vertexRegistry[pid];
     }
-    function edgeFor(side) {
-      var sorted = side.slice().sort(function (a, b) { return a - b; });
-      var key = sorted.join(",");
+
+    // 3) 共享边注册（LINE 边），canonical key 用排序后的 VERTEX_POINT 实体 id
+    var edgeRegistry = {};
+    function edgeFor(i1, i2) {
+      var v1 = vertexFor(vPid[i1]);
+      var v2 = vertexFor(vPid[i2]);
+      var key = (v1 < v2 ? v1 : v2) + "," + (v1 < v2 ? v2 : v1);
       if (!(key in edgeRegistry)) {
-        var v0 = vertexFor(side[0]);
-        var v1 = vertexFor(side[side.length - 1]);
-        var curve = w.bsplineCurveDeg1(side);
-        var edge = w.edgeCurve(v0, v1, curve);
-        edgeRegistry[key] = { ids: side.slice(), edge: edge };
+        var lineId = w.line(vPid[i1], vertsMm[i1], vertsMm[i2]);
+        var edgeId = w.edgeCurve(v1, v2, lineId);
+        edgeRegistry[key] = { canon: [v1, v2], edge: edgeId };
       }
       var rec = edgeRegistry[key];
-      var orient = side.join(",") === rec.ids.join(",") ? ".T." : ".F.";
+      var orient = (v1 === rec.canon[0] && v2 === rec.canon[1]) ? ".T." : ".F.";
       return { edge: rec.edge, orient: orient };
     }
 
+    // 4) 逐三角形生成 FACETED_BREP 的 ADVANCED_FACE
     var faceIds = [];
-    // 实体重心（用于判断面外法向）
-    var csum = [0, 0, 0], cn = 0;
-    for (var gi = 0; gi < grids.length; gi++) {
-      var gg = grids[gi][1];
-      for (var i2 = 0; i2 < gg.length; i2++) for (var j2 = 0; j2 < gg[i2].length; j2++) {
-        csum[0] += gg[i2][j2][0]; csum[1] += gg[i2][j2][1]; csum[2] += gg[i2][j2][2]; cn++;
-      }
-    }
-    var center = [csum[0] / cn, csum[1] / cn, csum[2] / cn];
-
-    for (var f = 0; f < faceIdgrids.length; f++) {
-      var idg = faceIdgrids[f][1];
-      var gfloat = grids[f][1];
-      var surfId = w.bsplineSurfaceDeg1(idg);
-      var ss = sides(idg);
+    for (var t = 0; t < faces.length; t++) {
+      var a = faces[t][0], b = faces[t][1], c = faces[t][2];
+      var pa = vertsMm[a], pb = vertsMm[b], pc = vertsMm[c];
+      var e1 = [pb[0] - pa[0], pb[1] - pa[1], pb[2] - pa[2]];
+      var e2 = [pc[0] - pa[0], pc[1] - pa[1], pc[2] - pa[2]];
+      var normal = _cross3(e1, e2);          // 已朝外
+      var planeId = w.plane(vPid[a], normal, e1);
       var oeIds = [];
-      for (var si = 0; si < 4; si++) {
-        var ef = edgeFor(ss[si]);
+      var edges = [[a, b], [b, c], [c, a]];
+      for (var e = 0; e < 3; e++) {
+        var ef = edgeFor(edges[e][0], edges[e][1]);
         oeIds.push(w.orientedEdge(ef.edge, ef.orient));
       }
       var loopId = w.edgeLoop(oeIds);
       var boundId = w.faceOuterBound(loopId);
-      faceIds.push(w.advancedFace(surfId, boundId, _faceSense(gfloat, center)));
+      faceIds.push(w.advancedFace(planeId, boundId, ".T."));
     }
 
+    // 5) 封闭实体
     var shellId = w.closedShell(faceIds);
-    var solidId = w.manifoldSolid(shellId);
+    var solidId = w.facetedBrep(shellId);
     w.brepShape(solidId, ctxId);
 
     var body = w.lines.join("\n");
     return "ISO-10303-21;\n" +
       "HEADER;\n" +
-      "FILE_DESCRIPTION(('centrifugal fan blade surfaces'),'2;1');\n" +
-      "FILE_NAME('fan_blade.stp','2026-12-16T00:00:00',('centrifugal-fan-optimizer'),(''),'','','');\n" +
+      "FILE_DESCRIPTION(('centrifugal fan impeller solid (faceted)'),'2;1');\n" +
+      "FILE_NAME('fan_impeller.stp','2026-12-17T00:00:00',('centrifugal-fan-optimizer'),(''),'','','');\n" +
       "FILE_SCHEMA(('AUTOMOTIVE_DESIGN'));\n" +
       "ENDSEC;\n" +
       "DATA;\n" +
@@ -970,7 +972,7 @@
     for (var key in refs) { if (!defined[key]) missing.push(+key); }
     missing.sort(function (a, b) { return a - b; });
     if (missing.length) errors.push("引用了未定义实体：" + missing.slice(0, 12).join(",") + (missing.length > 12 ? "..." : ""));
-    ["B_SPLINE_SURFACE_WITH_KNOTS", "ADVANCED_FACE", "CLOSED_SHELL", "MANIFOLD_SOLID_BREP", "ADVANCED_BREP_SHAPE_REPRESENTATION"].forEach(function (need) {
+    ["PLANE", "LINE", "ADVANCED_FACE", "CLOSED_SHELL", "FACETED_BREP", "ADVANCED_BREP_SHAPE_REPRESENTATION"].forEach(function (need) {
       if (text.indexOf(need) < 0) errors.push("缺少实体 " + need);
     });
     return { ok: errors.length === 0, errors: errors };

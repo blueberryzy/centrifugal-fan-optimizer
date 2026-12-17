@@ -109,16 +109,10 @@ def _render_sidebar() -> dict:
     """渲染侧边栏，返回统一参数 dict（SI 单位）。"""
     st.sidebar.title("⚙️ 输入参数")
 
-    # —— 叶型几何 ——
-    with st.sidebar.expander("叶型几何参数", expanded=True):
-        d2_mm = st.number_input("外径 D2 (mm)", min_value=1.0, value=120.0, step=1.0)
-        d1_mm = st.number_input("内径 D1 (mm)", min_value=1.0, value=60.0, step=1.0)
-        b_mm = st.number_input("叶宽 b (mm)", min_value=0.1, value=25.0, step=0.5)
-        z = st.number_input("叶片数 Z", min_value=3, max_value=99, value=11, step=1)
+    # —— 叶型型线（寻优对象）——
+    with st.sidebar.expander("叶型几何参数（型线）", expanded=True):
         beta1 = st.number_input("进口安装角 β1 (°)", value=30.0, step=1.0)
         beta2 = st.number_input("出口安装角 β2 (°)", value=62.0, step=1.0)
-        t_mm = st.number_input("叶片厚度 t (mm)", min_value=0.01, value=1.2, step=0.1)
-        gap_mm = st.number_input("蜗壳舌部间隙 δ (mm)", min_value=0.1, value=6.0, step=0.5)
         curve_type = st.selectbox(
             "叶型类型",
             options=CURVE_OPTIONS,
@@ -157,6 +151,13 @@ def _render_sidebar() -> dict:
             options=list(views.OBJECTIVE_OPTIONS.keys()),
             default=["风量最大化", "效率最大化"],
         )
+        mode = st.selectbox(
+            "寻优模式",
+            options=["max_flow", "fixed_point"],
+            format_func=lambda m: "最大风量设计" if m == "max_flow" else "固定工作点设计",
+            help="最大风量设计：同转速/噪音下求最大可送达风量；"
+                 "固定工作点设计：在固定设计流量下寻优效率/噪音（风量目标自动忽略）",
+        )
         method = st.selectbox(
             "优化方法",
             options=["nsga2", "rl"],
@@ -176,6 +177,16 @@ def _render_sidebar() -> dict:
         generations = st.number_input("代数", min_value=1, max_value=1000, value=40, step=5)
         use_rbf = st.checkbox("使用 RBF 代理模型", value=True)
         seed = st.number_input("随机种子", min_value=0, max_value=2**31 - 1, value=42, step=1)
+
+    # —— 叶轮尺寸（给定约束，与型线几何分开）——
+    with st.sidebar.expander("叶轮参数（尺寸约束）", expanded=True):
+        st.caption("外形尺寸作为寻优的给定约束（固定，不参与型线寻优）")
+        d2_mm = st.number_input("叶轮外径 D2 (mm)", min_value=1.0, value=120.0, step=1.0)
+        d1_mm = st.number_input("叶轮内径 D1 (mm)", min_value=1.0, value=60.0, step=1.0)
+        b_mm = st.number_input("叶宽 b (mm)", min_value=0.1, value=25.0, step=0.5)
+        t_mm = st.number_input("叶片厚度 t (mm)", min_value=0.01, value=1.2, step=0.1)
+        z = st.number_input("叶片数 Z", min_value=3, max_value=99, value=11, step=1)
+        gap_mm = st.number_input("蜗壳舌部间隙 δ (mm)", min_value=0.1, value=6.0, step=0.5)
 
     # —— 设计变量边界（约束）——
     with st.sidebar.expander("型线寻优变量边界（约束）", expanded=False):
@@ -220,6 +231,7 @@ def _render_sidebar() -> dict:
         "use_rbf": use_rbf,
         "seed": int(seed),
         "method": method,
+        "mode": mode,
         "var_bounds": var_bounds,
     }
 
@@ -446,7 +458,8 @@ def _tab_optimize(params: dict):
         try:
             with st.spinner("优化运行中…"):
                 result = views.run_optimize(params, progress_cb=progress_cb,
-                                     method=params.get("method", "nsga2"))
+                                     method=params.get("method", "nsga2"),
+                                     mode=params.get("mode", "max_flow"))
             st.session_state["opt_result"] = result
             st.session_state["opt_params"] = params
         except ValueError as e:
