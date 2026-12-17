@@ -22,19 +22,14 @@ def test_fan_validate_errors():
 
 
 def test_vector_roundtrip():
-    f = FanSpec(blade_count=7, outlet_angle=50.0)
+    f = FanSpec(outlet_angle=50.0)
     v = f.to_vector(DEFAULT_VARIABLES)
     f2 = f.from_vector(v, DEFAULT_VARIABLES)
-    assert f2.blade_count == 7
     assert abs(f2.outlet_angle - 50.0) < 1e-9
-    # int 变量四舍五入（blade_count 是 index 4）
-    v[4] = 11.4
+    # categorical 变量映射（curve_type 是 index 3，options=(arc,log_spiral,bezier,c,s)）
+    v[3] = 3.2
     f3 = f.from_vector(v, DEFAULT_VARIABLES)
-    assert f3.blade_count == 11
-    # categorical 变量映射（curve_type 是 index 8，options=(arc,log_spiral,bezier,c,s)）
-    v[8] = 3.2
-    f4 = f.from_vector(v, DEFAULT_VARIABLES)
-    assert f4.curve_type == "c"
+    assert f3.curve_type == "c"
 
 
 def test_objective_direction():
@@ -65,7 +60,7 @@ def test_derived_quantities():
 
 
 def test_defaults_shape():
-    assert len(DEFAULT_VARIABLES) >= 5
+    assert len(DEFAULT_VARIABLES) >= 4
     assert len(DEFAULT_OBJECTIVES) >= 2
     assert len(DEFAULT_CONSTRAINTS) >= 1
     assert all(isinstance(v, VariableSpec) for v in DEFAULT_VARIABLES)

@@ -173,11 +173,6 @@
   }
 
   var DEFAULT_VARIABLES = [
-    { name: "outer_diameter", low: 0.05, high: 0.40, vtype: "float", unit: "m" },
-    { name: "inner_diameter", low: 0.02, high: 0.30, vtype: "float", unit: "m" },
-    { name: "blade_width", low: 0.010, high: 0.100, vtype: "float", unit: "m" },
-    { name: "blade_thickness", low: 0.0005, high: 0.005, vtype: "float", unit: "m" },
-    { name: "blade_count", low: 5, high: 30, vtype: "int", unit: "片" },
     { name: "inlet_angle", low: 10.0, high: 70.0, vtype: "float", unit: "°" },
     { name: "outlet_angle", low: 40.0, high: 160.0, vtype: "float", unit: "°" },
     { name: "twist_angle", low: -20.0, high: 20.0, vtype: "float", unit: "°" },
