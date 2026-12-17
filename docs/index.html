@@ -138,7 +138,7 @@
 
   <main class="content">
     <header style="margin-bottom:14px">
-      <h1 style="font-size:22px">离心风扇叶型设计与优化</h1>
+      <h1 style="font-size:22px">离心风扇叶型设计与优化 <span class="muted" style="font-size:13px;font-weight:normal">v<span id="appVersion">1.11.0</span></span></h1>
       <p class="muted">一维气动+声学快速评估 · 多目标遗传优化 · 纯前端离线运行</p>
     </header>
 
@@ -179,6 +179,15 @@
         <button class="btn-primary" id="btnRun">🚀 开始优化</button>
         <button class="btn-stop" id="btnStop" disabled>■ 停止</button>
         <span class="muted" id="optStatus" style="margin-left:10px"></span>
+      </div>
+      <div style="margin-bottom:12px">
+        <label class="muted">结果流量单位：
+          <select id="resultFlowUnit">
+            <option value="m3h" selected>m³/h</option>
+            <option value="cfm">CFM</option>
+            <option value="m3s">m³/s</option>
+          </select>
+        </label>
       </div>
       <progress id="optProgress" value="0" max="1"></progress>
       <div id="paretoHolder"></div>
@@ -370,6 +379,7 @@
 
   // ---- ③ 优化 ----
   var optRun = null;
+  var lastOptRender = null;
 
   function buildConstraintOverrides(op) {
     // 与 runOptimization 相同的阈值覆盖逻辑
@@ -431,6 +441,7 @@
   }
 
   function renderOptResult(baseFan, op, problem, result, mode) {
+    lastOptRender = { baseFan: baseFan, op: op, problem: problem, result: result, mode: mode };
     var sols = rebuildSolutions(baseFan, op, result, mode);
 
     // Pareto 前沿（前两个目标）
@@ -447,12 +458,22 @@
     document.getElementById("paretoHolder").innerHTML = ph;
 
     // 方案表
-    var html = "<h2>最优方案表</h2><table><tr><th>#</th><th>叶型</th><th>D2(mm)</th><th>D1(mm)</th><th>Z</th><th>β1°</th><th>β2°</th><th>Q(m³/h)</th><th>静压(Pa)</th><th>效率%</th><th>Lp(dBA)</th></tr>";
+    var fu = document.getElementById("resultFlowUnit").value;
+    var qUnitLabel = fu === "cfm" ? "CFM" : fu === "m3s" ? "m³/s" : "m³/h";
+    function qfmt(q) {
+      if (fu === "cfm") return fmt(q / CFM_TO_M3S, 1);
+      if (fu === "m3s") return fmt(q, 4);
+      return fmt(q * 3600, 1);
+    }
+    function curveName(ct) {
+      return ct === "arc" ? "圆弧" : ct === "log_spiral" ? "对数螺旋" : ct === "bezier" ? "贝塞尔" : ct === "c" ? "C型(前弯)" : "S型(反曲)";
+    }
+    var html = "<h2>最优方案表</h2><table><tr><th>#</th><th>叶型</th><th>D2(mm)</th><th>D1(mm)</th><th>Z</th><th>β1°</th><th>β2°</th><th>Q(" + qUnitLabel + ")</th><th>静压(Pa)</th><th>效率%</th><th>Lp(dBA)</th></tr>";
     for (var i = 0; i < sols.length; i++) {
       var f = sols[i].fan, mm = sols[i].metrics;
-      html += "<tr><td>" + (i + 1) + "</td><td>" + (f.curve_type === "arc" ? "圆弧" : f.curve_type === "log_spiral" ? "对数螺旋" : "贝塞尔") +
+      html += "<tr><td>" + (i + 1) + "</td><td>" + curveName(f.curve_type) +
         "</td><td>" + fmt(f.outer_diameter * 1000, 1) + "</td><td>" + fmt(f.inner_diameter * 1000, 1) + "</td><td>" + f.blade_count +
-        "</td><td>" + fmt(f.inlet_angle, 1) + "</td><td>" + fmt(f.outlet_angle, 1) + "</td><td>" + fmt(mm.flow_rate * 3600, 1) +
+        "</td><td>" + fmt(f.inlet_angle, 1) + "</td><td>" + fmt(f.outlet_angle, 1) + "</td><td>" + qfmt(mm.flow_rate) +
         "</td><td>" + fmt(mm.static_pressure, 1) + "</td><td>" + fmt(mm.efficiency * 100, 1) + "</td><td>" + fmt(mm.sound_pressure_level_1m, 1) + "</td></tr>";
     }
     html += "</table>";
@@ -536,7 +557,13 @@
     document.getElementById(id).addEventListener("input", function () { renderBlade(); renderPerf(); });
   });
 
+  // 结果流量单位切换时重绘方案表
+  document.getElementById("resultFlowUnit").addEventListener("change", function () {
+    if (lastOptRender) renderOptResult(lastOptRender.baseFan, lastOptRender.op, lastOptRender.problem, lastOptRender.result, lastOptRender.mode);
+  });
+
   // 初始化
+  document.getElementById("appVersion").textContent = F.APP_VERSION;
   renderBlade();
   renderPerf();
 })();

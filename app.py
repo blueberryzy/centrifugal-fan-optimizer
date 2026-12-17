@@ -22,6 +22,7 @@ except Exception:  # pragma: no cover
 import pandas as pd
 
 from ui import views
+from fan.core import APP_VERSION
 
 # ---------------------------------------------------------------------------
 # 常量 / 标签
@@ -633,7 +634,7 @@ def _tab_help():
 def main():
     params = _render_sidebar()
 
-    st.title("离心风扇叶型设计与优化")
+    st.title(f"离心风扇叶型设计与优化  `v{APP_VERSION}`")
     st.caption("一维气动+声学快速评估 · 多目标遗传优化 · 中文界面")
 
     tab_blade, tab_perf, tab_opt, tab_cmp, tab_help = st.tabs(

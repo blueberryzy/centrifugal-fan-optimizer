@@ -26,6 +26,7 @@ from fan.core import (
     Objective,
     ProblemSpec,
     DEFAULT_VARIABLES,
+    APP_VERSION,
 )
 from fan import viz
 
@@ -37,7 +38,7 @@ PROJECT_DIR = os.path.dirname(os.path.abspath(__file__))
 # ---------------------------------------------------------------------------
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
-        description="离心风扇叶型设计/优化命令行工具（numpy only，报告为自包含 HTML）",
+        description=f"离心风扇叶型设计/优化命令行工具 v{APP_VERSION}（numpy only，报告为自包含 HTML）",
         formatter_class=argparse.ArgumentDefaultsHelpFormatter,
     )
     p.add_argument("--mode", choices=["design", "optimize"], default="design",

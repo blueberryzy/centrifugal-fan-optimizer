@@ -35,6 +35,7 @@
   var P0_REF = 1.0e-12;      // 声功率参考
   var G = 9.80665;
   var DEG = Math.PI / 180.0;
+  var APP_VERSION = "1.11.0";
 
   var CURVE_ARC = "arc";
   var CURVE_LOG_SPIRAL = "log_spiral";
@@ -2191,6 +2192,7 @@
    * ========================================================================== */
   return {
     // 常量
+    APP_VERSION: APP_VERSION,
     RHO_AIR: RHO_AIR, MU_AIR: MU_AIR, C_SOUND: C_SOUND, P0_REF: P0_REF, G: G, DEG: DEG,
     CURVE_ARC: CURVE_ARC, CURVE_LOG_SPIRAL: CURVE_LOG_SPIRAL, CURVE_BEZIER: CURVE_BEZIER,
     CURVE_C: CURVE_C, CURVE_S: CURVE_S, CURVE_TYPES: CURVE_TYPES,

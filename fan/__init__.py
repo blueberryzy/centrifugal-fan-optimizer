@@ -27,6 +27,7 @@ from .core import (
     CURVE_C,
     CURVE_S,
     CURVE_TYPES,
+    APP_VERSION,
 )
 
 __all__ = [
@@ -48,6 +49,7 @@ __all__ = [
     "CURVE_C",
     "CURVE_S",
     "CURVE_TYPES",
+    "APP_VERSION",
 ]
 
-__version__ = "1.0.0"
+__version__ = APP_VERSION
