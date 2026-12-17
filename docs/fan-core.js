@@ -1690,7 +1690,7 @@
     var mode = options.mode || "max_flow";
 
     var variables = problem.variables;
-    var nObj = problem.objectives.length;
+    var nObj = problem.objectives.length + (mode === "fixed_point" ? 1 : 0);
 
     // 组装约束（覆盖占位阈值）
     var constraints = [];
@@ -1712,31 +1712,34 @@
       var x = decodeVector(xNorm, variables);
       var fan = fanFromVector(x, variables, baseFan);
       if (validateFan(fan).length > 0) return [new Array(nObj).fill(0), 10.0];
-      var metrics, feasible;
       try {
         if (mode === "fixed_point") {
           metrics = evaluateWithMetrics(fan, op);
-          feasible = Math.abs(metrics.static_pressure - op.design_pressure) / Math.max(op.design_pressure, 1e-9) <= 0.15;
-          if (op.max_sound_level != null && metrics.sound_pressure_level_1m > op.max_sound_level) feasible = false;
-          if (op.min_efficiency != null && metrics.efficiency < op.min_efficiency) feasible = false;
         } else {
           var dc = deliveredCapacity(fan, op);
-          metrics = dc[1]; feasible = dc[2];
+          metrics = dc[1]; var feasible0 = dc[2];
         }
       } catch (e) { return [new Array(nObj).fill(0), Infinity]; }
-      if (metrics == null || !feasible) return [new Array(nObj).fill(0), 10.0];
+
+      if (mode === "fixed_point") {
+        if (metrics == null) return [new Array(nObj).fill(0), 10.0];
+        var pressErr = Math.abs(metrics.static_pressure - op.design_pressure) / Math.max(op.design_pressure, 1e-9);
+        var objectives = [-pressErr];
+        for (var oi = 0; oi < problem.objectives.length; oi++) {
+          var oo = problem.objectives[oi];
+          objectives.push(objectiveSens(oo, metrics[oo.key] != null ? metrics[oo.key] : 0.0));
+        }
+        var cv = 0.0;
+        if (op.max_sound_level != null) cv += Math.max(0.0, (metrics.sound_pressure_level_1m - op.max_sound_level) / op.max_sound_level);
+        if (op.min_efficiency != null) cv += Math.max(0.0, (op.min_efficiency - metrics.efficiency) / op.min_efficiency);
+        return [objectives, cv];
+      }
+
+      if (metrics == null || !feasible0) return [new Array(nObj).fill(0), 10.0];
       var objectives = problem.objectives.map(function (o) {
         return objectiveSens(o, metrics[o.key] != null ? metrics[o.key] : 0.0);
       });
-      var cv;
-      if (mode === "fixed_point") {
-        cv = 0.0;
-        if (op.max_sound_level != null) cv += Math.max(0.0, (metrics.sound_pressure_level_1m - op.max_sound_level) / op.max_sound_level);
-        if (op.min_efficiency != null) cv += Math.max(0.0, (op.min_efficiency - metrics.efficiency) / op.min_efficiency);
-      } else {
-        cv = violation(metrics, constraints)[0];
-      }
-      return [objectives, cv];
+      return [objectives, violation(metrics, constraints)[0]];
     }
 
     var cache = new Map();
@@ -1792,7 +1795,13 @@
       };
     }
 
-    var opt = new NSGA2(problem, popSize, seed);
+    var optProblem = problem;
+    if (mode === "fixed_point") {
+      optProblem = Object.assign({}, problem, {
+        objectives: [{ key: "_pressure_error", maximize: true, label: "静压匹配" }].concat(problem.objectives),
+      });
+    }
+    var opt = new NSGA2(optProblem, popSize, seed);
 
     function progress(gen, popNorm, popObj, popCv) {
       var f = popCv.map(function (c) { return c <= _FEAS_TOL; });

@@ -579,17 +579,16 @@ def _make_true_eval(base_fan, op, problem: ProblemSpec, mode: str = "max_flow"):
     """构造真实评估函数 true_eval(x_norm) -> (objectives, cv)。
 
     封装逻辑（NSGA-II 与 REINFORCE 共用，保证语义一致）：
-    1) base_fan.from_vector(decode_vector(x_norm)) 解码为 fan；
-    2) mode="max_flow"：fan.performance.delivered_capacity(fan, op) 扫描流量求最大可送达 Q*；
-       mode="fixed_point"：在固定设计流量 op.design_flow 下评估（风量固定，寻优效率/噪音等）；
-       - 几何非法 / 不可行：objectives=全零向量（最差）、cv=10.0（异常给 +inf）；
-       - 可行：objectives[i] = problem.objectives[i].sens(metrics[key])（越大越优）；
-    3) cv 用 fan.performance.violation(metrics, 覆盖阈值后的约束) 计算。
+    - mode="max_flow"：delivered_capacity 扫描流量求最大可送达 Q*，目标按 problem.objectives。
+    - mode="fixed_point"：固定设计流量评估；目标[0] = "静压匹配"（最小化 |静压-目标|，
+      越大越好 = −偏差），其后为 problem.objectives（如效率、噪音）；静压**不设硬门**，
+      cv 只计噪音/效率违反。
+    - 几何非法 / 异常：objectives=全零（最差）、cv=10.0 / +inf。
     """
     from . import performance as performance_module
 
     variables = problem.variables
-    n_obj = len(problem.objectives)
+    n_obj = len(problem.objectives) + (1 if mode == "fixed_point" else 0)
     constraints = _constraints_for_op(op, problem)
 
     def true_eval(x_norm: np.ndarray):
@@ -600,31 +599,32 @@ def _make_true_eval(base_fan, op, problem: ProblemSpec, mode: str = "max_flow"):
         try:
             if mode == "fixed_point":
                 metrics = performance_module.evaluate_with_metrics(fan, op)
-                dp_s = metrics["static_pressure"]
-                rel_err = abs(dp_s - op.design_pressure) / max(op.design_pressure, 1e-9)
-                feasible = bool(rel_err <= 0.15)   # 静压与目标工作点匹配（±15%）
-                if op.max_sound_level is not None and metrics["sound_pressure_level_1m"] > op.max_sound_level:
-                    feasible = False
-                if op.min_efficiency is not None and metrics["efficiency"] < op.min_efficiency:
-                    feasible = False
             else:
                 _q_star, metrics, feasible = performance_module.delivered_capacity(fan, op)
         except Exception:
             return np.zeros(n_obj), float("inf")
-        if metrics is None or not feasible:
-            return np.zeros(n_obj), 10.0
-        objectives = np.array(
-            [o.sens(float(metrics.get(o.key, 0.0))) for o in problem.objectives],
-            dtype=float)
+
         if mode == "fixed_point":
-            # 固定工作点：静压已由 feasible 门(±15%)把关，cv 只计噪音/效率违反（与门一致，不再用单边 ≥80）
+            if metrics is None:
+                return np.zeros(n_obj), 10.0
+            dp_s = metrics["static_pressure"]
+            press_err = abs(dp_s - op.design_pressure) / max(op.design_pressure, 1e-9)
+            objectives = np.array(
+                [-press_err] + [o.sens(float(metrics.get(o.key, 0.0))) for o in problem.objectives],
+                dtype=float)
             cv = 0.0
             if op.max_sound_level is not None:
                 cv += max(0.0, (metrics["sound_pressure_level_1m"] - op.max_sound_level) / op.max_sound_level)
             if op.min_efficiency is not None:
                 cv += max(0.0, (op.min_efficiency - metrics["efficiency"]) / op.min_efficiency)
-        else:
-            cv, _ = performance_module.violation(metrics, constraints)
+            return objectives, float(cv)
+
+        if metrics is None or not feasible:
+            return np.zeros(n_obj), 10.0
+        objectives = np.array(
+            [o.sens(float(metrics.get(o.key, 0.0))) for o in problem.objectives],
+            dtype=float)
+        cv, _ = performance_module.violation(metrics, constraints)
         return objectives, float(cv)
 
     return true_eval
@@ -663,7 +663,7 @@ def run_optimization(base_fan, op, problem: ProblemSpec,
     sound_pressure_level_1m -> op.max_sound_level（None 则忽略）；
     op.min_efficiency 非 None 时追加 efficiency >= min_efficiency。
     """
-    n_obj = len(problem.objectives)
+    n_obj = len(problem.objectives) + (1 if mode == "fixed_point" else 0)
     true_eval = _make_true_eval(base_fan, op, problem, mode=mode)
 
     cache = {}
@@ -718,7 +718,11 @@ def run_optimization(base_fan, op, problem: ProblemSpec,
             cache[key] = res
             return res
 
-    opt = NSGA2(problem, pop_size=pop_size, seed=seed)
+    opt_problem = problem
+    if mode == "fixed_point":
+        from dataclasses import replace
+        opt_problem = replace(problem, objectives=[Objective("_pressure_error", True, "静压匹配")] + problem.objectives)
+    opt = NSGA2(opt_problem, pop_size=pop_size, seed=seed)
 
     def progress(gen: int, pop_norm, pop_obj, pop_cv):
         f = np.asarray(pop_cv) <= _FEAS_TOL
@@ -798,7 +802,7 @@ def run_rl_optimization(base_fan, op, problem: ProblemSpec,
     verbose     : 是否每 20 代打印进度
     """
     variables = problem.variables
-    n_obj = len(problem.objectives)
+    n_obj = len(problem.objectives) + (1 if mode == "fixed_point" else 0)
     d = len(variables)
     if d == 0:
         raise ValueError("problem 至少需要一个变量")

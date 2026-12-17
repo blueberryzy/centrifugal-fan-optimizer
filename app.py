@@ -145,24 +145,34 @@ def _render_sidebar() -> dict:
 
     # —— 优化设置 ——
     with st.sidebar.expander("优化设置", expanded=True):
-        objectives = st.multiselect(
-            "优化目标（可多选）",
-            options=list(views.OBJECTIVE_OPTIONS.keys()),
-            default=["风量最大化", "效率最大化"],
-        )
         mode = st.selectbox(
             "寻优模式",
             options=["max_flow", "fixed_point"],
             format_func=lambda m: "最大风量设计" if m == "max_flow" else "固定工作点设计",
-            help="最大风量设计：同转速/噪音下求最大可送达风量；"
-                 "固定工作点设计：在固定设计流量下寻优效率/噪音（风量目标自动忽略）",
+            help="固定工作点设计：自动以「静压匹配目标值」为首要目标，再最大化效率/最小化噪音",
         )
+        if mode == "fixed_point":
+            st.caption("固定工作点模式：自动匹配目标静压（首要目标），下面选择次要目标")
+            objectives = st.multiselect(
+                "次要优化目标",
+                options=["效率最大化", "噪音最小化"],
+                default=["效率最大化"],
+            )
+        else:
+            objectives = st.multiselect(
+                "优化目标（可多选）",
+                options=list(views.OBJECTIVE_OPTIONS.keys()),
+                default=["风量最大化", "效率最大化"],
+            )
         method = st.selectbox(
             "优化方法",
             options=["nsga2", "rl"],
             format_func=lambda m: "NSGA-II 遗传算法" if m == "nsga2" else "强化学习 (REINFORCE)",
         )
-        st.caption(f"最低静压约束 = 设计静压 {dp_pa:.1f} Pa（优化方案静压须 ≥ 此值）")
+        if mode == "fixed_point":
+            st.caption(f"目标静压 = 设计静压 {dp_pa:.1f} Pa（自动匹配，尽量接近）")
+        else:
+            st.caption(f"最低静压约束 = 设计静压 {dp_pa:.1f} Pa（优化方案静压须 ≥ 此值）")
         use_noise = st.checkbox("启用噪音预算约束", value=True)
         noise_budget = None
         if use_noise:

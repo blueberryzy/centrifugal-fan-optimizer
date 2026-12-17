@@ -391,28 +391,28 @@
       var x = F.decodeVector(xNorm, variables);
       var fan = F.fanFromVector(x, variables, baseFan);
       if (F.validateFan(fan).length > 0) return [new Array(nObj).fill(0), 10.0];
-      var metrics, feasible;
+      var metrics;
       if (mode === "fixed_point") {
         metrics = F.evaluateWithMetrics(fan, op);
-        var relErr = Math.abs(metrics.static_pressure - op.design_pressure) / Math.max(op.design_pressure, 1e-9);
-        feasible = relErr <= 0.15;
-        if (op.max_sound_level != null && metrics.sound_pressure_level_1m > op.max_sound_level) feasible = false;
-        if (op.min_efficiency != null && metrics.efficiency < op.min_efficiency) feasible = false;
       } else {
         var dc = F.deliveredCapacity(fan, op);
-        metrics = dc[1]; feasible = dc[2];
+        metrics = dc[1]; var feasible0 = dc[2];
       }
-      if (metrics == null || !feasible) return [new Array(nObj).fill(0), 10.0];
-      var objectives = problem.objectives.map(function (o) { return F.objectiveSens(o, metrics[o.key] != null ? metrics[o.key] : 0); });
-      var cv;
       if (mode === "fixed_point") {
-        cv = 0.0;
+        if (metrics == null) return [new Array(nObj).fill(0), 10.0];
+        var pressErr = Math.abs(metrics.static_pressure - op.design_pressure) / Math.max(op.design_pressure, 1e-9);
+        var objectives = problem.objectives.map(function (o) {
+          if (o.key === "_pressure_error") return -pressErr;
+          return F.objectiveSens(o, metrics[o.key] != null ? metrics[o.key] : 0);
+        });
+        var cv = 0.0;
         if (op.max_sound_level != null) cv += Math.max(0.0, (metrics.sound_pressure_level_1m - op.max_sound_level) / op.max_sound_level);
         if (op.min_efficiency != null) cv += Math.max(0.0, (op.min_efficiency - metrics.efficiency) / op.min_efficiency);
-      } else {
-        cv = F.violation(metrics, constraints)[0];
+        return [objectives, cv];
       }
-      return [objectives, cv];
+      if (metrics == null || !feasible0) return [new Array(nObj).fill(0), 10.0];
+      var objectives = problem.objectives.map(function (o) { return F.objectiveSens(o, metrics[o.key] != null ? metrics[o.key] : 0); });
+      return [objectives, F.violation(metrics, constraints)[0]];
     };
   }
 
@@ -470,13 +470,20 @@
   document.getElementById("btnRun").addEventListener("click", function () {
     if (optRun) return; // 已在运行
     var inp = readInputs();
-    if (!inp.objectives.length) { document.getElementById("optStatus").innerHTML = '<span class="bad">请至少选择一个优化目标</span>'; return; }
+    var mode = document.getElementById("optMode").value;
+    if (!inp.objectives.length && mode !== "fixed_point") { document.getElementById("optStatus").innerHTML = '<span class="bad">请至少选择一个优化目标</span>'; return; }
     var errs = F.validateFan(inp.fan);
     if (errs.length) { document.getElementById("optStatus").innerHTML = '<span class="bad">几何不合法：' + errs.join("；") + "</span>"; return; }
 
+    var objectivesForOpt = inp.objectives;
+    if (mode === "fixed_point") {
+      // 固定工作点：自动匹配静压为首要目标，忽略风量目标
+      objectivesForOpt = inp.objectives.filter(function (o) { return o.key !== "flow_rate"; });
+      objectivesForOpt = [{ key: "_pressure_error", maximize: true, label: "静压匹配" }].concat(objectivesForOpt);
+    }
     var problem = {
       variables: F.DEFAULT_VARIABLES,
-      objectives: inp.objectives,
+      objectives: objectivesForOpt,
       constraints: [{ key: "static_pressure", threshold: 0, op: ">=", label: "静压≥设计值" }],
     };
     if (inp.op.max_sound_level != null) {
