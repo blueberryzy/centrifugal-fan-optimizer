@@ -339,6 +339,10 @@ class _StepWriter:
     def brep_shape(self, item_id, ctx_id) -> int:
         return self.emit(f"ADVANCED_BREP_SHAPE_REPRESENTATION('',(#{item_id}),#{ctx_id})")
 
+    def brep_shape_items(self, item_ids, ctx_id) -> int:
+        refs = ",".join(f"#{i}" for i in item_ids)
+        return self.emit(f"ADVANCED_BREP_SHAPE_REPRESENTATION('',({refs}),#{ctx_id})")
+
 
 def _step_context(w: _StepWriter) -> int:
     u = w.emit("(LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.MILLI.,.METRE.))")
@@ -357,22 +361,9 @@ def _step_context(w: _StepWriter) -> int:
     return ctx
 
 
-def export_step(fan: FanSpec, blades, filename: str) -> str:
-    """导出 STEP（AP214 FACETED_BREP 三角面片实体，单位毫米）。
-
-    用 FACETED_BREP（平面三角面 + 直线边）表示封闭实体，兼容性与通用性最好，
-    中望3D / SolidWorks / Fusion / FreeCAD 等均可直接识别为实体。
-    blades 为 Blade3D 或叶片列表（整叶轮）。
-    """
-    _ensure_dir(filename)
-    blades = _as_blade_list(blades)
-
-    # 已定向（外法向一致）、封闭的三角形网格
-    verts, faces = build_mesh(blades)
+def _emit_faceted_solid(w: "_StepWriter", verts: np.ndarray, faces: np.ndarray) -> int:
+    """把一个封闭、外法向定向的三角网格写成一个 FACETED_BREP 实体，返回实体 id。"""
     verts_mm = verts * _MM
-
-    w = _StepWriter()
-    ctx_id = _step_context(w)
 
     # 1) 顶点 -> CARTESIAN_POINT（去重）
     pt_map: Dict[tuple, int] = {}
@@ -421,16 +412,36 @@ def export_step(fan: FanSpec, blades, filename: str) -> str:
         bound_id = w.face_outer_bound(loop_id)
         face_ids.append(w.advanced_face(plane_id, bound_id, ".T."))
 
-    # 5) 封闭实体
+    # 5) 单个叶片的封闭实体（每片叶片独立成体，避免"多个不相连闭壳拼成一个实体"导致非法拓扑）
     shell_id = w.closed_shell(face_ids)
-    solid_id = w.faceted_brep(shell_id)
-    w.brep_shape(solid_id, ctx_id)
+    return w.faceted_brep(shell_id)
+
+
+def export_step(fan: FanSpec, blades, filename: str) -> str:
+    """导出 STEP（AP214 FACETED_BREP 三角面片实体，单位毫米）。
+
+    每片叶片为独立的封闭实体（FACETED_BREP），所有实体放入同一个表示；
+    这样才是拓扑合法的 manifold 实体（避免把多个不相连的闭壳拼成一个实体导致导入器卡死）。
+    blades 为 Blade3D 或叶片列表（整叶轮）。
+    """
+    _ensure_dir(filename)
+    blades = _as_blade_list(blades)
+
+    w = _StepWriter()
+    ctx_id = _step_context(w)
+
+    solid_ids: List[int] = []
+    for blade in blades:
+        verts, faces = build_mesh([blade])          # 单叶片封闭、定向网格
+        solid_ids.append(_emit_faceted_solid(w, verts, faces))
+
+    w.brep_shape_items(solid_ids, ctx_id)
 
     body = "\n".join(w.lines)
     text = (
         "ISO-10303-21;\n"
         "HEADER;\n"
-        "FILE_DESCRIPTION(('centrifugal fan impeller solid (faceted)'),'2;1');\n"
+        "FILE_DESCRIPTION(('centrifugal fan impeller (N blades, faceted solids)'),'2;1');\n"
         "FILE_NAME('fan_impeller.stp','2026-12-17T00:00:00',"
         "('centrifugal-fan-optimizer'),(''),'','','');\n"
         "FILE_SCHEMA(('AUTOMOTIVE_DESIGN'));\n"

@@ -818,6 +818,7 @@
   _StepWriter.prototype.closedShell = function (faceIds) { return this.emit("CLOSED_SHELL('',(" + faceIds.map(function (i) { return "#" + i; }).join(",") + "))"); };
   _StepWriter.prototype.manifoldSolid = function (shellId) { return this.emit("MANIFOLD_SOLID_BREP('',#" + shellId + ")"); };
   _StepWriter.prototype.brepShape = function (shellId, ctxId) { return this.emit("ADVANCED_BREP_SHAPE_REPRESENTATION('',(#" + shellId + "),#" + ctxId + ")"); };
+  _StepWriter.prototype.brepShapeItems = function (itemIds, ctxId) { return this.emit("ADVANCED_BREP_SHAPE_REPRESENTATION('',(" + itemIds.map(function (i) { return "#" + i; }).join(",") + "),#" + ctxId + ")"); };
   _StepWriter.prototype.direction = function (vec) {
     var n = Math.hypot(vec[0], vec[1], vec[2]);
     var x, y, z;
@@ -872,39 +873,20 @@
     return (n[0] * out[0] + n[1] * out[1] + n[2] * out[2]) > 0 ? ".T." : ".F.";
   }
 
-  function generateStep(fan, blades) {
-    // 已定向（外法向一致）、封闭的三角形网格（单位：米）
-    var mesh = buildMesh(blades);
-    var verts = mesh.verts, faces = mesh.faces;
+  function _emitFacetedSolid(w, verts, faces) {
     var vertsMm = verts.map(function (p) { return [p[0] * _MM, p[1] * _MM, p[2] * _MM]; });
-
-    var w = new _StepWriter();
-    var ctxId = _stepContext(w);
-
-    // 1) 顶点 -> CARTESIAN_POINT（去重）
-    function vkey(p) {
-      return _roundN(p[0], _TOL_DEC) + "," + _roundN(p[1], _TOL_DEC) + "," + _roundN(p[2], _TOL_DEC);
-    }
+    function vkey(p) { return _roundN(p[0], _TOL_DEC) + "," + _roundN(p[1], _TOL_DEC) + "," + _roundN(p[2], _TOL_DEC); }
     var ptMap = {};
     for (var i = 0; i < vertsMm.length; i++) {
-      var p = vertsMm[i];
-      var k = vkey(p);
+      var p = vertsMm[i], k = vkey(p);
       if (!(k in ptMap)) ptMap[k] = w.point(p[0], p[1], p[2]);
     }
     var vPid = vertsMm.map(function (p) { return ptMap[vkey(p)]; });
-
-    // 2) VERTEX_POINT
     var vertexRegistry = {};
-    function vertexFor(pid) {
-      if (!(pid in vertexRegistry)) vertexRegistry[pid] = w.vertexPoint(pid);
-      return vertexRegistry[pid];
-    }
-
-    // 3) 共享边注册（LINE 边），canonical key 用排序后的 VERTEX_POINT 实体 id
+    function vertexFor(pid) { if (!(pid in vertexRegistry)) vertexRegistry[pid] = w.vertexPoint(pid); return vertexRegistry[pid]; }
     var edgeRegistry = {};
     function edgeFor(i1, i2) {
-      var v1 = vertexFor(vPid[i1]);
-      var v2 = vertexFor(vPid[i2]);
+      var v1 = vertexFor(vPid[i1]), v2 = vertexFor(vPid[i2]);
       var key = (v1 < v2 ? v1 : v2) + "," + (v1 < v2 ? v2 : v1);
       if (!(key in edgeRegistry)) {
         var lineId = w.line(vPid[i1], vertsMm[i1], vertsMm[i2]);
@@ -915,15 +897,13 @@
       var orient = (v1 === rec.canon[0] && v2 === rec.canon[1]) ? ".T." : ".F.";
       return { edge: rec.edge, orient: orient, v1: rec.canon[0], v2: rec.canon[1] };
     }
-
-    // 4) 逐三角形生成 FACETED_BREP 的 ADVANCED_FACE
     var faceIds = [];
     for (var t = 0; t < faces.length; t++) {
       var a = faces[t][0], b = faces[t][1], c = faces[t][2];
       var pa = vertsMm[a], pb = vertsMm[b], pc = vertsMm[c];
       var e1 = [pb[0] - pa[0], pb[1] - pa[1], pb[2] - pa[2]];
       var e2 = [pc[0] - pa[0], pc[1] - pa[1], pc[2] - pa[2]];
-      var normal = _cross3(e1, e2);          // 已朝外
+      var normal = _cross3(e1, e2);
       var planeId = w.plane(vPid[a], normal, e1);
       var oeIds = [];
       var edges = [[a, b], [b, c], [c, a]];
@@ -935,16 +915,25 @@
       var boundId = w.faceOuterBound(loopId);
       faceIds.push(w.advancedFace(planeId, boundId, ".T."));
     }
-
-    // 5) 封闭实体
     var shellId = w.closedShell(faceIds);
-    var solidId = w.facetedBrep(shellId);
-    w.brepShape(solidId, ctxId);
+    return w.facetedBrep(shellId);
+  }
+
+  function generateStep(fan, blades) {
+    var lst = _asBladeList(blades);
+    var w = new _StepWriter();
+    var ctxId = _stepContext(w);
+    var solidIds = [];
+    for (var k = 0; k < lst.length; k++) {
+      var mesh = buildMesh([lst[k]]);   // 单叶片封闭、定向网格
+      solidIds.push(_emitFacetedSolid(w, mesh.verts, mesh.faces));
+    }
+    w.brepShapeItems(solidIds, ctxId);
 
     var body = w.lines.join("\n");
     return "ISO-10303-21;\n" +
       "HEADER;\n" +
-      "FILE_DESCRIPTION(('centrifugal fan impeller solid (faceted)'),'2;1');\n" +
+      "FILE_DESCRIPTION(('centrifugal fan impeller (N blades, faceted solids)'),'2;1');\n" +
       "FILE_NAME('fan_impeller.stp','2026-12-17T00:00:00',('centrifugal-fan-optimizer'),(''),'','','');\n" +
       "FILE_SCHEMA(('AUTOMOTIVE_DESIGN'));\n" +
       "ENDSEC;\n" +
