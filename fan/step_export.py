@@ -222,6 +222,25 @@ def _f(x: float) -> str:
     return format(float(x), ".9g")
 
 
+def _face_sense(g: np.ndarray, center: np.ndarray) -> str:
+    """判断曲面在 ADVANCED_FACE 中的同向标志：使面法向指向实体外侧。
+
+    g: (V,U,3) 曲面控制网格；center: 实体重心 (3,)。
+    返回 ".T." 或 ".F."。
+    """
+    V, U, _ = g.shape
+    su = g[0, min(1, U - 1)] - g[0, 0]
+    sv = g[min(1, V - 1), 0] - g[0, 0]
+    n = np.cross(su, sv)
+    nn = float(np.linalg.norm(n))
+    if nn < 1e-12:
+        return ".T."
+    n = n / nn
+    fc = g.reshape(-1, 3).mean(axis=0)
+    outward = fc - center
+    return ".T." if float(np.dot(n, outward)) > 0.0 else ".F."
+
+
 class _StepWriter:
     def __init__(self):
         self.lines: List[str] = []
@@ -283,14 +302,17 @@ class _StepWriter:
     def face_outer_bound(self, loop_id) -> int:
         return self.emit(f"FACE_OUTER_BOUND('',#{loop_id},.T.)")
 
-    def advanced_face(self, surf_id, bound_id) -> int:
-        return self.emit(f"ADVANCED_FACE('',(#{bound_id}),#{surf_id},.T.)")
+    def advanced_face(self, surf_id, bound_id, sense=".T.") -> int:
+        return self.emit(f"ADVANCED_FACE('',(#{bound_id}),#{surf_id},{sense})")
 
-    def open_shell(self, face_ids: List[int]) -> int:
-        return self.emit("OPEN_SHELL('',(" + ",".join(f"#{i}" for i in face_ids) + "))")
+    def closed_shell(self, face_ids: List[int]) -> int:
+        return self.emit("CLOSED_SHELL('',(" + ",".join(f"#{i}" for i in face_ids) + "))")
 
-    def brep_shape(self, shell_id, ctx_id) -> int:
-        return self.emit(f"ADVANCED_BREP_SHAPE_REPRESENTATION('',(#{shell_id}),#{ctx_id})")
+    def manifold_solid(self, shell_id) -> int:
+        return self.emit(f"MANIFOLD_SOLID_BREP('',#{shell_id})")
+
+    def brep_shape(self, item_id, ctx_id) -> int:
+        return self.emit(f"ADVANCED_BREP_SHAPE_REPRESENTATION('',(#{item_id}),#{ctx_id})")
 
 
 def _step_context(w: _StepWriter) -> int:
@@ -311,7 +333,7 @@ def _step_context(w: _StepWriter) -> int:
 
 
 def export_step(fan: FanSpec, blades, filename: str) -> str:
-    """导出 STEP（AP214 OPEN_SHELL，单位毫米）。blades 为 Blade3D 或叶片列表（整叶轮）。"""
+    """导出 STEP（AP214 封闭实体 MANIFOLD_SOLID_BREP，单位毫米）。blades 为 Blade3D 或叶片列表（整叶轮）。"""
     _ensure_dir(filename)
     blades = _as_blade_list(blades)
     grids = face_grids_multi(blades)
@@ -344,10 +366,10 @@ def export_step(fan: FanSpec, blades, filename: str) -> str:
     def sides(idg) -> List[List[int]]:
         V, U = idg.shape
         return [
-            [int(idg[i, 0]) for i in range(V)],    # u-min（前缘/端）
-            [int(idg[i, -1]) for i in range(V)],   # u-max（尾缘/端）
-            [int(idg[0, j]) for j in range(U)],    # v-min
-            [int(idg[-1, j]) for j in range(U)],   # v-max
+            [int(idg[0, j]) for j in range(U)],               # v-min (+u)
+            [int(idg[i, -1]) for i in range(V)],              # u-max (+v)
+            [int(idg[-1, j]) for j in range(U - 1, -1, -1)],  # v-max (-u)
+            [int(idg[i, 0]) for i in range(V - 1, -1, -1)],   # u-min (-v)
         ]
 
     # 4) 共享边注册（按排序后的点 id 集合作为键）
@@ -371,9 +393,11 @@ def export_step(fan: FanSpec, blades, filename: str) -> str:
         orient = ".T." if list(side) == list(rec["ids"]) else ".F."
         return rec["edge"], orient
 
-    # 5) 逐面生成 ADVANCED_FACE
+    # 5) 逐面生成 ADVANCED_FACE（封闭实体：法向朝外）
+    all_pts = np.concatenate([g.reshape(-1, 3) for _name, g in grids], axis=0)
+    center = all_pts.mean(axis=0)
     face_ids: List[int] = []
-    for _name, idg in face_idgrids:
+    for (name, g), (_nm, idg) in zip(grids, face_idgrids):
         surf_id = w.bspline_surface_deg1(idg)
         oe_ids = []
         for side in sides(idg):
@@ -381,11 +405,12 @@ def export_step(fan: FanSpec, blades, filename: str) -> str:
             oe_ids.append(w.oriented_edge(edge_id, orient))
         loop_id = w.edge_loop(oe_ids)
         bound_id = w.face_outer_bound(loop_id)
-        face_ids.append(w.advanced_face(surf_id, bound_id))
+        face_ids.append(w.advanced_face(surf_id, bound_id, _face_sense(g, center)))
 
-    # 6) 壳与表示
-    shell_id = w.open_shell(face_ids)
-    w.brep_shape(shell_id, ctx_id)
+    # 6) 封闭实体与表示
+    shell_id = w.closed_shell(face_ids)
+    solid_id = w.manifold_solid(shell_id)
+    w.brep_shape(solid_id, ctx_id)
 
     body = "\n".join(w.lines)
     text = (
@@ -510,8 +535,8 @@ def validate_step(text: str) -> Tuple[bool, List[str]]:
     missing = sorted(refs - defined)
     if missing:
         errors.append(f"引用了未定义实体：{missing[:12]}{'...' if len(missing) > 12 else ''}")
-    for need in ("B_SPLINE_SURFACE_WITH_KNOTS", "ADVANCED_FACE", "OPEN_SHELL",
-                 "ADVANCED_BREP_SHAPE_REPRESENTATION"):
+    for need in ("B_SPLINE_SURFACE_WITH_KNOTS", "ADVANCED_FACE", "CLOSED_SHELL",
+                 "MANIFOLD_SOLID_BREP", "ADVANCED_BREP_SHAPE_REPRESENTATION"):
         if need not in text:
             errors.append(f"缺少实体 {need}")
     return (len(errors) == 0), errors
