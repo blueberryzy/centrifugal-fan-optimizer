@@ -616,7 +616,15 @@ def _make_true_eval(base_fan, op, problem: ProblemSpec, mode: str = "max_flow"):
         objectives = np.array(
             [o.sens(float(metrics.get(o.key, 0.0))) for o in problem.objectives],
             dtype=float)
-        cv, _ = performance_module.violation(metrics, constraints)
+        if mode == "fixed_point":
+            # 固定工作点：静压已由 feasible 门(±15%)把关，cv 只计噪音/效率违反（与门一致，不再用单边 ≥80）
+            cv = 0.0
+            if op.max_sound_level is not None:
+                cv += max(0.0, (metrics["sound_pressure_level_1m"] - op.max_sound_level) / op.max_sound_level)
+            if op.min_efficiency is not None:
+                cv += max(0.0, (op.min_efficiency - metrics["efficiency"]) / op.min_efficiency)
+        else:
+            cv, _ = performance_module.violation(metrics, constraints)
         return objectives, float(cv)
 
     return true_eval

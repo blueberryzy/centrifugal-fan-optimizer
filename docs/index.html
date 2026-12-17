@@ -394,7 +394,8 @@
       var metrics, feasible;
       if (mode === "fixed_point") {
         metrics = F.evaluateWithMetrics(fan, op);
-        feasible = metrics.static_pressure + 1e-6 >= op.design_pressure;
+        var relErr = Math.abs(metrics.static_pressure - op.design_pressure) / Math.max(op.design_pressure, 1e-9);
+        feasible = relErr <= 0.15;
         if (op.max_sound_level != null && metrics.sound_pressure_level_1m > op.max_sound_level) feasible = false;
         if (op.min_efficiency != null && metrics.efficiency < op.min_efficiency) feasible = false;
       } else {
@@ -403,7 +404,15 @@
       }
       if (metrics == null || !feasible) return [new Array(nObj).fill(0), 10.0];
       var objectives = problem.objectives.map(function (o) { return F.objectiveSens(o, metrics[o.key] != null ? metrics[o.key] : 0); });
-      return [objectives, F.violation(metrics, constraints)[0]];
+      var cv;
+      if (mode === "fixed_point") {
+        cv = 0.0;
+        if (op.max_sound_level != null) cv += Math.max(0.0, (metrics.sound_pressure_level_1m - op.max_sound_level) / op.max_sound_level);
+        if (op.min_efficiency != null) cv += Math.max(0.0, (op.min_efficiency - metrics.efficiency) / op.min_efficiency);
+      } else {
+        cv = F.violation(metrics, constraints)[0];
+      }
+      return [objectives, cv];
     };
   }
 

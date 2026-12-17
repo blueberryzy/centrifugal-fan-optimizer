@@ -227,7 +227,7 @@
         tang0.push([0.0, 1.0]);
       }
       var bdeg = new Array(n).fill(rad2deg(betaM));
-      return [pts0, bdeg, tang0];
+      return { pts: pts0, betaDeg: bdeg, tangent: tang0 };
     }
     var theta2 = Math.log(r2 / r1) / tanm;
     var theta = linspace(0.0, theta2, n);
@@ -1728,7 +1728,14 @@
       var objectives = problem.objectives.map(function (o) {
         return objectiveSens(o, metrics[o.key] != null ? metrics[o.key] : 0.0);
       });
-      var cv = violation(metrics, constraints)[0];
+      var cv;
+      if (mode === "fixed_point") {
+        cv = 0.0;
+        if (op.max_sound_level != null) cv += Math.max(0.0, (metrics.sound_pressure_level_1m - op.max_sound_level) / op.max_sound_level);
+        if (op.min_efficiency != null) cv += Math.max(0.0, (op.min_efficiency - metrics.efficiency) / op.min_efficiency);
+      } else {
+        cv = violation(metrics, constraints)[0];
+      }
       return [objectives, cv];
     }
 
