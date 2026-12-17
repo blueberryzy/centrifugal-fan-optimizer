@@ -296,7 +296,7 @@ L_p(Q) \le \text{噪音预算} \\
 3. **效率**：小尺寸低雷诺数风机（如笔记本风扇）真实峰值效率仅 0.2~0.4，低于模型的 0.6~0.72，功耗会被低估。
 4. **噪音**：经验法只给量级，未含进气格栅、背压、谐波等；精确值需 CFD/实验。
 5. **Q=0 关阀功率**：用常数比例近似，真实关阀功耗 30~50% 且随设计变化。
-6. **STEP 导出**：`FACETED_BREP`（三角面片实体）每片叶片为独立实体；某些 CAD（如中望3D）对极密网格导入慢，已用粗网格（≈1.3 MB）。
+6. **STL 导出**：`build_mesh` 生成水密、法向一致的三维三角网格，导出 `.stl`，各 CAD 通用（STEP 格式已移除，中望3D 等用 STL 即可）。
 
 ---
 
@@ -310,7 +310,7 @@ L_p(Q) \le \text{噪音预算} \\
 | `fan/geometry.py` | 5 种叶型、3D 扭转、蜗壳、集流器 |
 | `fan/performance.py` | 统一评估入口 + `delivered_capacity` |
 | `fan/optimization.py` | NSGA-II、REINFORCE、RBF 代理、两种模式 |
-| `fan/step_export.py` | STL / STEP(FACETED_BREP) / CSV 导出 |
+| `fan/step_export.py` | STL / CSV 导出 |
 | `fan/cfd_export.py` | OpenFOAM 算例 / CFX 指南导出 |
 | `app.py` / `ui/views.py` | Streamlit 界面 |
 | `cli.py` | 命令行工具 |

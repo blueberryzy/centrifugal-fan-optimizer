@@ -67,8 +67,6 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--report", type=str, default=None,
                    help="报告输出路径（相对路径解析到项目根目录）")
     # 3D 导出
-    p.add_argument("--export-step", type=str, default=None,
-                   help="导出单叶片 STEP 文件（.stp/.step，相对路径解析到项目根目录）")
     p.add_argument("--export-stl", type=str, default=None,
                    help="导出单叶片 STL 文件（.stl，相对路径解析到项目根目录）")
     p.add_argument("--export-csv", type=str, default=None,
@@ -247,20 +245,15 @@ def run_design(args) -> int:
         summary["performance"] = {"status": "error", "error": str(e)}
         print(f"[错误] 性能评估失败：{e}", file=sys.stderr)
 
-    # —— 3D 叶型导出 STEP/STL/CSV/OpenFOAM ——
+    # —— 3D 叶型导出 STL/CSV/OpenFOAM ——
     exported: dict = {}
-    if args.export_step or args.export_stl or args.export_csv or args.export_openfoam:
+    if args.export_stl or args.export_csv or args.export_openfoam:
         try:
-            if args.export_step or args.export_stl:
-                from fan.step_export import export_fan_step, export_fan_stl
-                if args.export_step:
-                    p_step = resolve_report(args.export_step)
-                    export_fan_step(fan, p_step, n_span=3, n_points=13)
-                    exported["step"] = p_step
-                if args.export_stl:
-                    p_stl = resolve_report(args.export_stl)
-                    export_fan_stl(fan, p_stl, n_span=5, n_points=61)
-                    exported["stl"] = p_stl
+            if args.export_stl:
+                from fan.step_export import export_fan_stl
+                p_stl = resolve_report(args.export_stl)
+                export_fan_stl(fan, p_stl, n_span=5, n_points=61)
+                exported["stl"] = p_stl
             if args.export_csv:
                 from fan.step_export import export_csv
                 p_csv = resolve_report(args.export_csv)
@@ -289,8 +282,6 @@ def run_design(args) -> int:
 
     print(json.dumps(summary, ensure_ascii=False, indent=2, allow_nan=True))
     print(f"\n[报告] {path}")
-    if exported.get("step"):
-        print(f"[导出 STEP] {exported['step']}")
     if exported.get("stl"):
         print(f"[导出 STL ] {exported['stl']}")
     if exported.get("csv"):

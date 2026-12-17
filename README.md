@@ -16,8 +16,8 @@
 
 - **叶型参数化**：支持五种型线——单圆弧、对数螺旋、三次贝塞尔、**C 型（前弯）**、
   **S 型（反曲）**；支持 **3D 展向扭转（twist）**；输出中弧线与吸/压力面坐标。
-- **CAD 导出**：生成 3D 叶面网格并导出 **STEP**（AP214 曲面壳 `.stp`）、
-  **STL**（封闭三角网格 `.stl`）与 **CSV**（参数 + 点云，Excel 友好），单位 mm。
+- **CAD 导出**：生成 3D 叶面网格并导出 **STL**（封闭三角网格 `.stl`）与
+  **CSV**（参数 + 点云，Excel 友好），单位 mm。
 - **蜗壳/集流器建模**：对数螺旋蜗壳（舌部/扩张角/面积比）与进风口钟形口几何、SVG 草图。
 - **两种优化方法**：NSGA-II 多目标遗传算法 + **强化学习（策略梯度 REINFORCE）** 优化器。
 - **真实 CFD 接口**：一键生成 **OpenFOAM** 案例（blockMesh + snappyHexMesh + simpleFoam + 边界条件）
@@ -68,9 +68,9 @@ python cli.py --mode optimize --Q 0.02 --P 80 --rpm 3000 \
     --noise-budget 55 --pop 60 --gen 60 \
     --report examples/fan_opt_report.html
 
-# C 型前弯 + 3D 扭转，并导出 STEP/STL（单位 mm）
+# C 型前弯 + 3D 扭转，并导出 STL（单位 mm）
 python cli.py --mode design --curve c --beta1 35 --beta2 135 --twist 12 \
-    --export-step examples/blade_c_twist.stp --export-stl examples/blade_c_twist.stl \
+    --export-stl examples/blade_c_twist.stl \
     --report examples/fan_report_c.html
 ```
 
@@ -122,7 +122,7 @@ centrifugal-fan-optimizer/
 │   ├── acoustics.py          # 经验声学噪音模型
 │   ├── performance.py        # 统一评估入口 + delivered_capacity
 │   ├── optimization.py       # NSGA-II + RBF 代理
-│   ├── step_export.py        # STEP / STL 导出（无 CAD 内核）
+│   ├── step_export.py        # STL / CSV 导出（无 CAD 内核）
 │   └── viz.py                # 纯 SVG 可视化
 ├── ui/views.py               # Streamlit 业务逻辑层（纯函数，可独立测试）
 ├── docs/                     # 纯前端离线网页版（index.html + fan-core.js）
@@ -164,7 +164,7 @@ centrifugal-fan-optimizer/
 set PYTHONPATH=.            # Windows：$env:PYTHONPATH="."
 python tests/test_core.py          # 数据契约单元测试（7 项）
 python tests/test_integration.py   # 端到端集成测试（4 项）
-python tests/test_geometry_3d.py   # C/S 叶型 + 3D + STEP/STL 导出（5 项）
+python tests/test_geometry_3d.py   # C/S 叶型 + 3D + STL 导出（6 项）
 ```
 
 ---

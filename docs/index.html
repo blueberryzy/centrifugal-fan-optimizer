@@ -160,7 +160,6 @@
       <h2>叶型几何预览</h2>
       <div class="metrics" id="bladeMetrics"></div>
       <div style="margin:10px 0;display:flex;gap:8px;flex-wrap:wrap">
-        <button class="btn-primary" id="btnStep">⬇ 下载 STEP (.stp)</button>
         <button class="btn-primary" id="btnStl">⬇ 下载 STL (.stl)</button>
         <button class="btn-primary" id="btnCsv">⬇ 下载 CSV (.csv)</button>
       </div>
@@ -317,7 +316,7 @@
       document.getElementById("showVolute").checked ? F.voluteSvg(fan) : "";
   }
 
-  // ---- STEP / STL 下载 ----
+  // ---- STL / CSV 下载 ----
   function downloadText(filename, text, mime) {
     var blob = new Blob([text], { type: mime });
     var url = URL.createObjectURL(blob);
@@ -329,12 +328,6 @@
     document.body.removeChild(a);
     setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
   }
-  document.getElementById("btnStep").addEventListener("click", function () {
-    var inp = readInputs();
-    if (F.validateFan(inp.fan).length) { alert("几何参数不合法，请先修正"); return; }
-    var text = F.generateStep(inp.fan, F.buildImpeller3D(inp.fan, 3, 13));
-    downloadText("fan_blade.stp", text, "application/step");
-  });
   document.getElementById("btnStl").addEventListener("click", function () {
     var inp = readInputs();
     if (F.validateFan(inp.fan).length) { alert("几何参数不合法，请先修正"); return; }

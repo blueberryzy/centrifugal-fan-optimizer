@@ -531,11 +531,11 @@ def pareto_metrics(result) -> List[dict]:
     return [dict(s["metrics"]) for s in pareto_solutions(result)]
 
 
-def export_blade_surfaces(params: dict, kind: str = "step",
+def export_blade_surfaces(params: dict, kind: str = "stl",
                           n_span: int = 9, n_points: int = 101) -> bytes:
-    """生成单叶片的 STEP/STL/CSV 文件内容（bytes，供 st.download_button 下载）。
+    """生成单叶片的 STL/CSV 文件内容（bytes，供 st.download_button 下载）。
 
-    kind: "step"（.stp, AP214 曲面壳）、"stl"（.stl, 二元 STL）、"csv"（.csv, 参数+点云）。
+    kind: "stl"（.stl, 二元 STL）、"csv"（.csv, 参数+点云）。
     """
     import os
 
@@ -545,15 +545,13 @@ def export_blade_surfaces(params: dict, kind: str = "step",
         raise ValueError("；".join(errs))
 
     from fan.geometry import build_blade_3d
-    from fan.step_export import export_fan_step, export_fan_stl, export_csv
+    from fan.step_export import export_fan_stl, export_csv
 
     b3d = build_blade_3d(fan, n_span=n_span, n_points=n_points)
-    ext = {"step": "stp", "stl": "stl", "csv": "csv"}.get(kind, "stp")
+    ext = {"stl": "stl", "csv": "csv"}.get(kind, "stl")
     path = os.path.join(os.getcwd(), f"_ui_export.{ext}")
     try:
-        if kind == "step":
-            export_fan_step(fan, path, n_span=3, n_points=13)
-        elif kind == "stl":
+        if kind == "stl":
             export_fan_stl(fan, path, n_span=5, n_points=61, binary=True)
         else:
             export_csv(fan, path, n_span=n_span, n_points=n_points)

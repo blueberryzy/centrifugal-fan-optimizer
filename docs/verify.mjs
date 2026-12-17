@@ -137,45 +137,10 @@ const dp = Math.hypot(
 );
 check("buildBlade3D |pressure-suction|", dp, fanT.blade_thickness, 1.0);
 
-// ---------- (7) STEP 导出与校验 ----------
-const stepText = fc.generateStep(fanT, b3d);
-const stepVal = fc.validateStep(stepText);
-if (stepVal.ok) {
-  passed++;
-  console.log("PASS generateStep.validateStep: ok");
-} else {
-  failures++;
-  console.error("FAIL generateStep.validateStep: " + stepVal.errors.join("；"));
-}
+// ---------- (7) STL 导出 ----------
 function countIn(text, needle) {
   return (text.match(new RegExp(needle, "g")) || []).length;
 }
-const facetBrep = countIn(stepText, "FACETED_BREP");
-if (facetBrep >= 1) {
-  passed++;
-  console.log(`PASS STEP FACETED_BREP>=1: ${facetBrep}`);
-} else {
-  failures++;
-  console.error(`FAIL STEP FACETED_BREP>=1: ${facetBrep}`);
-}
-const closedShell = countIn(stepText, "CLOSED_SHELL");
-if (closedShell >= 1) {
-  passed++;
-  console.log(`PASS STEP CLOSED_SHELL>=1: ${closedShell}`);
-} else {
-  failures++;
-  console.error(`FAIL STEP CLOSED_SHELL>=1: ${closedShell}`);
-}
-const advFace = countIn(stepText, "ADVANCED_FACE");
-if (advFace > 0) {
-  passed++;
-  console.log(`PASS STEP ADVANCED_FACE>0: ${advFace}`);
-} else {
-  failures++;
-  console.error(`FAIL STEP ADVANCED_FACE>0: ${advFace}`);
-}
-
-// ---------- (8) STL 导出 ----------
 const stlText = fc.generateSTL(fanT, b3d, true);
 const facetCount = countIn(stlText, "facet normal");
 if (facetCount > 0) {

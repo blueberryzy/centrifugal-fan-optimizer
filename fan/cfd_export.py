@@ -9,7 +9,7 @@
    constant/triSurface/fan_blade.stl（**单位米**，OpenFOAM 约定）、0/ 初始场、
    Allrun 脚本与 README.md。
 - export_cfx_guide(fan, filename) -> filename
-   生成 Markdown 指南：STP/STL 导入 ANSYS CFX/Workbench 的步骤。
+   生成 Markdown 指南：STL 导入 ANSYS CFX/Workbench 的步骤。
 
 单位：OpenFOAM 全程使用 SI（米）；叶片 STL 由 build_mesh 直接以米写出
 （与 step_export.export_stl 的毫米输出区分开，避免 snappyHexMesh 尺寸错 1000 倍）。
@@ -748,8 +748,8 @@ def export_cfx_guide(fan: FanSpec, filename: str, rpm: float = 3000.0) -> str:
     omega = rpm * 2.0 * math.pi / 60.0
     text = (
         "# 离心风扇叶片：ANSYS CFX / Workbench 导入指南\n\n"
-        "本指南说明把叶片几何（STP/STL）导入 ANSYS CFX 完成旋转机械 CFD 的标准步骤。\n"
-        "叶片 CAD 可用本项目的 `fan/step_export.py` 导出 `.stp`（AP214 曲面壳）或 `.stl`。\n\n"
+        "本指南说明把叶片几何（STL）导入 ANSYS CFX 完成旋转机械 CFD 的标准步骤。\n"
+        "叶片 CAD 可用本项目的 `fan/step_export.py` 导出 `.stl`。\n\n"
         f"## 几何参数\n\n"
         f"- 外径 D2 = {fan.outer_diameter:.6g} m，内径 D1 = {fan.inner_diameter:.6g} m\n"
         f"- 叶宽 b = {fan.blade_width:.6g} m，叶片数 Z = {int(fan.blade_count)}\n"
@@ -758,8 +758,7 @@ def export_cfx_guide(fan: FanSpec, filename: str, rpm: float = 3000.0) -> str:
         f"- 设计转速 n = {rpm} rpm（omega = {omega:.6g} rad/s）\n\n"
         "## 1. 几何导入\n\n"
         "1. 启动 **Workbench**，拖入 **Geometry** → **Mesh** → **CFX**（或 **TurboGrid**）。\n"
-        "2. 右键 Geometry → Import Geometry，选择 `fan_blade.stp`（推荐，保留精确曲面）\n"
-        "   或 `fan_blade.stl`（STL 为三角面片，适合快速检查）。\n"
+        "2. 右键 Geometry → Import Geometry，选择 `fan_blade.stl`（STL 为三角面片，适合快速检查）。\n"
         "3. 用 **DesignModeler / SpaceClaim** 补建旋转域：\n"
         "   - 外接圆柱半径取 `1.3 × D2/2`（本例约 "
         f"{1.3 * r2:.6g} m）；\n"
@@ -795,7 +794,7 @@ def export_cfx_guide(fan: FanSpec, filename: str, rpm: float = 3000.0) -> str:
         "- CFX-Post 输出：叶片表面压力云图、流线、静压升、轴功率/扭矩。\n"
         "- 与一维设计（fan/performance.py）对比，标定模型系数。\n\n"
         "## 5. 单位提醒\n\n"
-        "本项目的 STP/STL 导出默认单位为**毫米(mm)**；ANSYS 导入时确认几何单位为 mm，\n"
+        "本项目的 STL 导出默认单位为**毫米(mm)**；ANSYS 导入时确认几何单位为 mm，\n"
         "或导入后统一缩放为米(m)与 CFX 的 SI 设置一致。\n"
     )
     os.makedirs(os.path.dirname(filename) or ".", exist_ok=True)

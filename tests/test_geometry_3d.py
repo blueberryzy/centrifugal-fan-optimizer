@@ -1,4 +1,4 @@
-"""C/S 叶型、3D 扭转与 STEP/STL 导出的测试。"""
+"""C/S 叶型、3D 扭转，以及 STL 导出与三维几何的测试。"""
 import os
 
 import numpy as np
@@ -90,29 +90,22 @@ def test_build_blade_3d_outlet_angle_twist():
     )
 
 
-def test_step_stl_export():
+def test_stl_export():
     f = FanSpec(twist_angle=10.0)
     b3d = geometry.build_blade_3d(f, n_span=5, n_points=41)
     d = os.getcwd()  # 工作区可写；避免系统临时目录的沙箱限制
-    stp = os.path.join(d, "_fan_test_blade.stp")
     stl = os.path.join(d, "_fan_test_blade.stl")
     try:
-        step_export.export_step(f, b3d, stp)
         step_export.export_stl(f, b3d, stl)
-        assert os.path.getsize(stp) > 1000
         assert os.path.getsize(stl) > 1000
-        with open(stp, encoding="utf-8") as fh:
-            ok, errs = step_export.validate_step(fh.read())
-        assert ok, errs
         # 网格 watertight + 有正体积
         verts, faces = step_export.build_mesh(b3d)
         assert faces.shape[0] > 0
     finally:
-        for p in (stp, stl):
-            try:
-                os.remove(p)
-            except OSError:
-                pass
+        try:
+            os.remove(stl)
+        except OSError:
+            pass
 
 
 if __name__ == "__main__":

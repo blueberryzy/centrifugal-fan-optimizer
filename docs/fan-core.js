@@ -563,7 +563,7 @@
   }
 
   /* ==========================================================================
-   * 2.5 STEP / STL 导出（step_export.py 移植）
+   * 2.5 STL / CSV 导出（step_export.py 移植）
    * ========================================================================== */
   var _MM = 1000.0;
   var _TOL_DEC = 6;
@@ -774,208 +774,6 @@
       }
     }
     return "\ufeff" + L.join("\n") + "\n";
-  }
-
-  function _knots1(k) {
-    var a = [];
-    for (var i = 0; i < k; i++) a.push(i);
-    var b = [2];
-    for (var j = 0; j < k - 2; j++) b.push(1);
-    b.push(2);
-    return [a, b];
-  }
-
-  function _StepWriter() {
-    this.lines = [];
-    this._n = 0;
-  }
-  _StepWriter.prototype.nxt = function () { this._n += 1; return this._n; };
-  _StepWriter.prototype.emit = function (s) {
-    var eid = this.nxt();
-    this.lines.push("#" + eid + " = " + s);
-    return eid;
-  };
-  _StepWriter.prototype.point = function (x, y, z) {
-    return this.emit("CARTESIAN_POINT('',(" + _fmtG(x, 9) + "," + _fmtG(y, 9) + "," + _fmtG(z, 9) + "))");
-  };
-  _StepWriter.prototype.bsplineCurveDeg1 = function (pts) {
-    var k = pts.length;
-    var t = _knots1(k);
-    var refs = pts.map(function (p) { return "#" + p; }).join(",");
-    return this.emit(
-      "B_SPLINE_CURVE_WITH_KNOTS('',1,(" + refs + "),.UNSPECIFIED.,.F.,.F.," +
-      "(" + t[0].join(",") + "),(" + t[1].join(",") + "),.UNSPECIFIED.)"
-    );
-  };
-  _StepWriter.prototype.bsplineSurfaceDeg1 = function (idgrid) {
-    var V = idgrid.length, U = idgrid[0].length;
-    var rows = [];
-    for (var i = 0; i < V; i++) {
-      rows.push("(" + idgrid[i].map(function (j) { return "#" + j; }).join(",") + ")");
-    }
-    var ctrl = "(" + rows.join(",") + ")";
-    var tU = _knots1(U), tV = _knots1(V);
-    return this.emit(
-      "B_SPLINE_SURFACE_WITH_KNOTS('',1,1," + ctrl + ",.UNSPECIFIED.,.F.,.F.,.F.," +
-      "(" + tU[0].join(",") + "),(" + tV[0].join(",") + "),(" + tU[1].join(",") + "),(" + tV[1].join(",") + "),.UNSPECIFIED.)"
-    );
-  };
-  _StepWriter.prototype.vertexPoint = function (ptId) { return this.emit("VERTEX_POINT('',#" + ptId + ")"); };
-  _StepWriter.prototype.edgeCurve = function (v0, v1, curveId) { return this.emit("EDGE_CURVE('',#" + v0 + ",#" + v1 + ",#" + curveId + ",.T.)"); };
-  _StepWriter.prototype.orientedEdge = function (edgeId, vStart, vEnd, orient) { return this.emit("ORIENTED_EDGE('',#" + vStart + ",#" + vEnd + ",#" + edgeId + "," + orient + ")"); };
-  _StepWriter.prototype.edgeLoop = function (oeIds) { return this.emit("EDGE_LOOP('',(" + oeIds.map(function (i) { return "#" + i; }).join(",") + "))"); };
-  _StepWriter.prototype.faceOuterBound = function (loopId) { return this.emit("FACE_OUTER_BOUND('',#" + loopId + ",.T.)"); };
-  _StepWriter.prototype.advancedFace = function (surfId, boundId, sense) { return this.emit("ADVANCED_FACE('',(#" + boundId + "),#" + surfId + "," + (sense || ".T.") + ")"); };
-  _StepWriter.prototype.closedShell = function (faceIds) { return this.emit("CLOSED_SHELL('',(" + faceIds.map(function (i) { return "#" + i; }).join(",") + "))"); };
-  _StepWriter.prototype.manifoldSolid = function (shellId) { return this.emit("MANIFOLD_SOLID_BREP('',#" + shellId + ")"); };
-  _StepWriter.prototype.brepShape = function (shellId, ctxId) { return this.emit("ADVANCED_BREP_SHAPE_REPRESENTATION('',(#" + shellId + "),#" + ctxId + ")"); };
-  _StepWriter.prototype.brepShapeItems = function (itemIds, ctxId) { return this.emit("ADVANCED_BREP_SHAPE_REPRESENTATION('',(" + itemIds.map(function (i) { return "#" + i; }).join(",") + "),#" + ctxId + ")"); };
-  _StepWriter.prototype.direction = function (vec) {
-    var n = Math.hypot(vec[0], vec[1], vec[2]);
-    var x, y, z;
-    if (n > 1e-12) { x = vec[0] / n; y = vec[1] / n; z = vec[2] / n; }
-    else { x = 0.0; y = 0.0; z = 1.0; }
-    return this.emit("DIRECTION('',(" + _fmtG(x, 9) + "," + _fmtG(y, 9) + "," + _fmtG(z, 9) + "))");
-  };
-  _StepWriter.prototype.vector = function (dirId, length) {
-    return this.emit("VECTOR('',#" + dirId + "," + _fmtG(length, 9) + ")");
-  };
-  _StepWriter.prototype.line = function (ptId, p1, p2) {
-    var d = [p2[0] - p1[0], p2[1] - p1[1], p2[2] - p1[2]];
-    var length = Math.hypot(d[0], d[1], d[2]);
-    var dirId = this.direction(d);
-    var vecId = this.vector(dirId, length);
-    return this.emit("LINE('',#" + ptId + ",#" + vecId + ")");
-  };
-  _StepWriter.prototype.plane = function (locPtId, normal, ref) {
-    var axisId = this.direction(normal);
-    var refId = this.direction(ref);
-    var ap = this.emit("AXIS2_PLACEMENT_3D('',#" + locPtId + ",#" + axisId + ",#" + refId + ")");
-    return this.emit("PLANE('',#" + ap + ")");
-  };
-  _StepWriter.prototype.facetedBrep = function (shellId) {
-    return this.emit("FACETED_BREP('',#" + shellId + ")");
-  };
-
-  function _stepContext(w) {
-    var u = w.emit("(LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.MILLI.,.METRE.))");
-    var a = w.emit("(NAMED_UNIT(*) PLANE_ANGLE_UNIT() SI_UNIT($,.RADIAN.))");
-    var s = w.emit("(NAMED_UNIT(*) SI_UNIT($,.STERADIAN.) SOLID_ANGLE_UNIT())");
-    var gunc = w.emit("UNCERTAINTY_MEASURE_WITH_UNIT(LENGTH_MEASURE(1.0e-06),#" + u + ",'distance_accuracy_value','confusion accuracy')");
-    return w.emit("(GEOMETRIC_REPRESENTATION_CONTEXT(3) GLOBAL_UNCERTAINTY_ASSIGNED_CONTEXT((#" + gunc + ")) GLOBAL_UNIT_ASSIGNED_CONTEXT((#" + u + ",#" + a + ",#" + s + ")) REPRESENTATION_CONTEXT('Context 1','3D'))");
-  }
-
-  function _faceSense(g, center) {
-    var V = g.length, U = g[0].length;
-    var i0 = g[0], su, sv;
-    if (U > 1) su = [g[0][1][0] - g[0][0][0], g[0][1][1] - g[0][0][1], g[0][1][2] - g[0][0][2]];
-    else su = [0, 0, 0];
-    if (V > 1) sv = [g[1][0][0] - g[0][0][0], g[1][0][1] - g[0][0][1], g[1][0][2] - g[0][0][2]];
-    else sv = [0, 0, 0];
-    var n = _cross3(su, sv);
-    var nn = Math.hypot(n[0], n[1], n[2]);
-    if (nn < 1e-12) return ".T.";
-    n = [n[0] / nn, n[1] / nn, n[2] / nn];
-    var fc = [0, 0, 0], c = 0;
-    for (var ii = 0; ii < V; ii++) for (var jj = 0; jj < U; jj++) {
-      fc[0] += g[ii][jj][0]; fc[1] += g[ii][jj][1]; fc[2] += g[ii][jj][2]; c++;
-    }
-    var out = [fc[0] / c - center[0], fc[1] / c - center[1], fc[2] / c - center[2]];
-    return (n[0] * out[0] + n[1] * out[1] + n[2] * out[2]) > 0 ? ".T." : ".F.";
-  }
-
-  function _emitFacetedSolid(w, verts, faces) {
-    var vertsMm = verts.map(function (p) { return [p[0] * _MM, p[1] * _MM, p[2] * _MM]; });
-    function vkey(p) { return _roundN(p[0], _TOL_DEC) + "," + _roundN(p[1], _TOL_DEC) + "," + _roundN(p[2], _TOL_DEC); }
-    var ptMap = {};
-    for (var i = 0; i < vertsMm.length; i++) {
-      var p = vertsMm[i], k = vkey(p);
-      if (!(k in ptMap)) ptMap[k] = w.point(p[0], p[1], p[2]);
-    }
-    var vPid = vertsMm.map(function (p) { return ptMap[vkey(p)]; });
-    var vertexRegistry = {};
-    function vertexFor(pid) { if (!(pid in vertexRegistry)) vertexRegistry[pid] = w.vertexPoint(pid); return vertexRegistry[pid]; }
-    var edgeRegistry = {};
-    function edgeFor(i1, i2) {
-      var v1 = vertexFor(vPid[i1]), v2 = vertexFor(vPid[i2]);
-      var key = (v1 < v2 ? v1 : v2) + "," + (v1 < v2 ? v2 : v1);
-      if (!(key in edgeRegistry)) {
-        var lineId = w.line(vPid[i1], vertsMm[i1], vertsMm[i2]);
-        var edgeId = w.edgeCurve(v1, v2, lineId);
-        edgeRegistry[key] = { canon: [v1, v2], edge: edgeId };
-      }
-      var rec = edgeRegistry[key];
-      var orient = (v1 === rec.canon[0] && v2 === rec.canon[1]) ? ".T." : ".F.";
-      return { edge: rec.edge, orient: orient, v1: rec.canon[0], v2: rec.canon[1] };
-    }
-    var faceIds = [];
-    for (var t = 0; t < faces.length; t++) {
-      var a = faces[t][0], b = faces[t][1], c = faces[t][2];
-      var pa = vertsMm[a], pb = vertsMm[b], pc = vertsMm[c];
-      var e1 = [pb[0] - pa[0], pb[1] - pa[1], pb[2] - pa[2]];
-      var e2 = [pc[0] - pa[0], pc[1] - pa[1], pc[2] - pa[2]];
-      var normal = _cross3(e1, e2);
-      var planeId = w.plane(vPid[a], normal, e1);
-      var oeIds = [];
-      var edges = [[a, b], [b, c], [c, a]];
-      for (var e = 0; e < 3; e++) {
-        var ef = edgeFor(edges[e][0], edges[e][1]);
-        oeIds.push(w.orientedEdge(ef.edge, ef.v1, ef.v2, ef.orient));
-      }
-      var loopId = w.edgeLoop(oeIds);
-      var boundId = w.faceOuterBound(loopId);
-      faceIds.push(w.advancedFace(planeId, boundId, ".T."));
-    }
-    var shellId = w.closedShell(faceIds);
-    return w.facetedBrep(shellId);
-  }
-
-  function generateStep(fan, blades) {
-    var lst = _asBladeList(blades);
-    var w = new _StepWriter();
-    var ctxId = _stepContext(w);
-    var solidIds = [];
-    for (var k = 0; k < lst.length; k++) {
-      var mesh = buildMesh([lst[k]]);   // 单叶片封闭、定向网格
-      solidIds.push(_emitFacetedSolid(w, mesh.verts, mesh.faces));
-    }
-    w.brepShapeItems(solidIds, ctxId);
-
-    var body = w.lines.join("\n");
-    return "ISO-10303-21;\n" +
-      "HEADER;\n" +
-      "FILE_DESCRIPTION(('centrifugal fan impeller (N blades, faceted solids)'),'2;1');\n" +
-      "FILE_NAME('fan_impeller.stp','2026-12-17T00:00:00',('centrifugal-fan-optimizer'),(''),'','','');\n" +
-      "FILE_SCHEMA(('AUTOMOTIVE_DESIGN'));\n" +
-      "ENDSEC;\n" +
-      "DATA;\n" +
-      body + "\n" +
-      "ENDSEC;\n" +
-      "END-ISO-10303-21;\n";
-  }
-
-  function validateStep(text) {
-    var errors = [];
-    if (!text.replace(/^\s+/, "").startsWith("ISO-10303-21;")) errors.push("缺少 ISO-10303-21; 头");
-    if (!text.replace(/\s+$/, "").endsWith("END-ISO-10303-21;")) errors.push("缺少 END-ISO-10303-21; 尾");
-    if (text.indexOf("HEADER;") < 0 || text.indexOf("DATA;") < 0) errors.push("缺少 HEADER;/DATA; 段");
-    var opens = (text.match(/\(/g) || []).length;
-    var closes = (text.match(/\)/g) || []).length;
-    if (opens !== closes) errors.push("括号不平衡");
-    var defined = {};
-    var dm = text.match(/^#(\d+)\s*=/gm);
-    if (dm) { for (var i = 0; i < dm.length; i++) { var mm = dm[i].match(/#(\d+)/); defined[+mm[1]] = true; } }
-    var refs = {};
-    var rm = text.match(/#(\d+)/g);
-    if (rm) { for (var j = 0; j < rm.length; j++) refs[+rm[j].slice(1)] = true; }
-    var missing = [];
-    for (var key in refs) { if (!defined[key]) missing.push(+key); }
-    missing.sort(function (a, b) { return a - b; });
-    if (missing.length) errors.push("引用了未定义实体：" + missing.slice(0, 12).join(",") + (missing.length > 12 ? "..." : ""));
-    ["PLANE", "LINE", "ADVANCED_FACE", "CLOSED_SHELL", "FACETED_BREP", "ADVANCED_BREP_SHAPE_REPRESENTATION"].forEach(function (need) {
-      if (text.indexOf(need) < 0) errors.push("缺少实体 " + need);
-    });
-    return { ok: errors.length === 0, errors: errors };
   }
 
   /* ==========================================================================
@@ -2207,9 +2005,9 @@
     // 几何
     buildBlade: buildBlade, buildImpeller: buildImpeller, buildBlade3D: buildBlade3D, buildImpeller3D: buildImpeller3D,
     chordLength: chordLength, solidity: solidity, bladeAngleDistribution: bladeAngleDistribution,
-    // STEP / STL
+    // STL / CSV
     faceGrids: faceGrids, faceGridsMulti: faceGridsMulti, buildMesh: buildMesh,
-    generateStep: generateStep, generateSTL: generateSTL, validateStep: validateStep,
+    generateSTL: generateSTL,
     generateCSV: generateCSV,
     // 气动
     predictAero: predictAero, perfCurve: perfCurve,
