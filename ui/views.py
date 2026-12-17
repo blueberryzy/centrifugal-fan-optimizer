@@ -552,7 +552,7 @@ def export_blade_surfaces(params: dict, kind: str = "step",
     path = os.path.join(os.getcwd(), f"_ui_export.{ext}")
     try:
         if kind == "step":
-            export_fan_step(fan, path, n_span=3, n_points=17)
+            export_fan_step(fan, path, n_span=3, n_points=13)
         elif kind == "stl":
             export_fan_stl(fan, path, n_span=5, n_points=61, binary=True)
         else:

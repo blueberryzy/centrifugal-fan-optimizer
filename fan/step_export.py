@@ -293,8 +293,8 @@ class _StepWriter:
     def edge_curve(self, v0, v1, curve_id) -> int:
         return self.emit(f"EDGE_CURVE('',#{v0},#{v1},#{curve_id},.T.)")
 
-    def oriented_edge(self, edge_id, orient: str) -> int:
-        return self.emit(f"ORIENTED_EDGE('',*,*,#{edge_id},{orient})")
+    def oriented_edge(self, edge_id, v_start, v_end, orient: str) -> int:
+        return self.emit(f"ORIENTED_EDGE('',#{v_start},#{v_end},#{edge_id},{orient})")
 
     def edge_loop(self, oe_ids: List[int]) -> int:
         return self.emit("EDGE_LOOP('',(" + ",".join(f"#{i}" for i in oe_ids) + "))")
@@ -393,7 +393,7 @@ def export_step(fan: FanSpec, blades, filename: str) -> str:
     # 3) 共享边注册（LINE 边）
     edge_registry: Dict[tuple, dict] = {}
 
-    def edge_for(i1: int, i2: int) -> Tuple[int, str]:
+    def edge_for(i1: int, i2: int) -> tuple:
         v1 = vertex_for(v_pid[i1])
         v2 = vertex_for(v_pid[i2])
         key = (min(v1, v2), max(v1, v2))
@@ -402,8 +402,9 @@ def export_step(fan: FanSpec, blades, filename: str) -> str:
             edge_id = w.edge_curve(v1, v2, line_id)
             edge_registry[key] = dict(canon=(v1, v2), edge=edge_id)
         rec = edge_registry[key]
-        orient = ".T." if (v1, v2) == rec["canon"] else ".F."
-        return rec["edge"], orient
+        cv1, cv2 = rec["canon"]
+        orient = ".T." if (v1, v2) == (cv1, cv2) else ".F."
+        return rec["edge"], cv1, cv2, orient
 
     # 4) 逐三角形生成 FACETED_BREP 的 ADVANCED_FACE
     face_ids: List[int] = []
@@ -414,8 +415,8 @@ def export_step(fan: FanSpec, blades, filename: str) -> str:
         plane_id = w.plane(v_pid[a], normal, pb - pa)
         oe_ids = []
         for i1, i2 in ((a, b), (b, c), (c, a)):
-            eid, orient = edge_for(i1, i2)
-            oe_ids.append(w.oriented_edge(eid, orient))
+            eid, cv1, cv2, orient = edge_for(i1, i2)
+            oe_ids.append(w.oriented_edge(eid, cv1, cv2, orient))
         loop_id = w.edge_loop(oe_ids)
         bound_id = w.face_outer_bound(loop_id)
         face_ids.append(w.advanced_face(plane_id, bound_id, ".T."))
@@ -448,7 +449,7 @@ def export_step(fan: FanSpec, blades, filename: str) -> str:
 # 便捷入口 + 校验
 # ---------------------------------------------------------------------------
 def export_fan_step(fan: FanSpec, filename: str, n_span: int = 3,
-                    n_points: int = 17) -> str:
+                    n_points: int = 13) -> str:
     from .geometry import build_impeller_3d
     blades = build_impeller_3d(fan, n_span=n_span, n_points=n_points)
     return export_step(fan, blades, filename)

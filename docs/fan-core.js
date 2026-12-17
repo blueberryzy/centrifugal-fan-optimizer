@@ -811,7 +811,7 @@
   };
   _StepWriter.prototype.vertexPoint = function (ptId) { return this.emit("VERTEX_POINT('',#" + ptId + ")"); };
   _StepWriter.prototype.edgeCurve = function (v0, v1, curveId) { return this.emit("EDGE_CURVE('',#" + v0 + ",#" + v1 + ",#" + curveId + ",.T.)"); };
-  _StepWriter.prototype.orientedEdge = function (edgeId, orient) { return this.emit("ORIENTED_EDGE('',*,*,#" + edgeId + "," + orient + ")"); };
+  _StepWriter.prototype.orientedEdge = function (edgeId, vStart, vEnd, orient) { return this.emit("ORIENTED_EDGE('',#" + vStart + ",#" + vEnd + ",#" + edgeId + "," + orient + ")"); };
   _StepWriter.prototype.edgeLoop = function (oeIds) { return this.emit("EDGE_LOOP('',(" + oeIds.map(function (i) { return "#" + i; }).join(",") + "))"); };
   _StepWriter.prototype.faceOuterBound = function (loopId) { return this.emit("FACE_OUTER_BOUND('',#" + loopId + ",.T.)"); };
   _StepWriter.prototype.advancedFace = function (surfId, boundId, sense) { return this.emit("ADVANCED_FACE('',(#" + boundId + "),#" + surfId + "," + (sense || ".T.") + ")"); };
@@ -913,7 +913,7 @@
       }
       var rec = edgeRegistry[key];
       var orient = (v1 === rec.canon[0] && v2 === rec.canon[1]) ? ".T." : ".F.";
-      return { edge: rec.edge, orient: orient };
+      return { edge: rec.edge, orient: orient, v1: rec.canon[0], v2: rec.canon[1] };
     }
 
     // 4) 逐三角形生成 FACETED_BREP 的 ADVANCED_FACE
@@ -929,7 +929,7 @@
       var edges = [[a, b], [b, c], [c, a]];
       for (var e = 0; e < 3; e++) {
         var ef = edgeFor(edges[e][0], edges[e][1]);
-        oeIds.push(w.orientedEdge(ef.edge, ef.orient));
+        oeIds.push(w.orientedEdge(ef.edge, ef.v1, ef.v2, ef.orient));
       }
       var loopId = w.edgeLoop(oeIds);
       var boundId = w.faceOuterBound(loopId);

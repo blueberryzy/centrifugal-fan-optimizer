@@ -316,7 +316,7 @@
   document.getElementById("btnStep").addEventListener("click", function () {
     var inp = readInputs();
     if (F.validateFan(inp.fan).length) { alert("几何参数不合法，请先修正"); return; }
-    var text = F.generateStep(inp.fan, F.buildImpeller3D(inp.fan, 3, 17));
+    var text = F.generateStep(inp.fan, F.buildImpeller3D(inp.fan, 3, 13));
     downloadText("fan_blade.stp", text, "application/step");
   });
   document.getElementById("btnStl").addEventListener("click", function () {

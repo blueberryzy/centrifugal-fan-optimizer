@@ -253,7 +253,7 @@ def run_design(args) -> int:
                 from fan.step_export import export_fan_step, export_fan_stl
                 if args.export_step:
                     p_step = resolve_report(args.export_step)
-                    export_fan_step(fan, p_step, n_span=3, n_points=17)
+                    export_fan_step(fan, p_step, n_span=3, n_points=13)
                     exported["step"] = p_step
                 if args.export_stl:
                     p_stl = resolve_report(args.export_stl)
