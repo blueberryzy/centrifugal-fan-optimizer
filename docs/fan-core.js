@@ -218,6 +218,17 @@
   function _logSpiralCamber(r1, r2, b1, b2, n) {
     var betaM = 0.5 * (b1 + b2);
     var tanm = Math.tan(betaM);
+    if (Math.abs(tanm) < 1e-6) {
+      // β_m ≈ 0 或 π：退化为径向直线
+      var rr = linspace(r1, r2, n);
+      var pts0 = [], tang0 = [];
+      for (var k = 0; k < n; k++) {
+        pts0.push([rr[k], 0.0]);
+        tang0.push([0.0, 1.0]);
+      }
+      var bdeg = new Array(n).fill(rad2deg(betaM));
+      return [pts0, bdeg, tang0];
+    }
     var theta2 = Math.log(r2 / r1) / tanm;
     var theta = linspace(0.0, theta2, n);
     var r = [], x = [], y = [];
@@ -1057,10 +1068,20 @@
     var eta_h = ratio > 0.0 ? eta_max * fz * ratio * Math.exp(1.0 - ratio) : 0.0;
     eta_h = clamp(eta_h, 0.0, eta_max * fz);
 
-    var p_hyd = dp_t * Q;
-    var p_shaft = eta_h > _EPS ? p_hyd / eta_h : 0.0;
+    // 前弯叶片高流量回流损失，使静压峰值更接近设计点
+    if (beta2 > 90.0 && ratio > 1.0) {
+      var extra = 0.25 * rho * u2 * u2 * Math.pow(ratio - 1.0, 2);
+      dp_s = Math.max(dp_s - extra, 0.0);
+    }
 
-    var ns = (dp_t > _EPS && rho > _EPS) ? n * Math.sqrt(Q) / Math.pow(dp_t / rho, 0.75) : 0.0;
+    // 轴功率 = 有效功率/效率 + 关阀回流功耗（Q=0 时约 35% 设计功耗）
+    var p_hyd = dp_t * Q;
+    var pShutoff = 0.35 * (dp_t_th * Q_ref) * Math.max(1.0 - Math.min(ratio, 1.0), 0.0);
+    var p_shaft = (eta_h > _EPS ? p_hyd / eta_h : 0.0) + pShutoff;
+
+    // 无量纲比转速 Ωs = ω·√Q/(Δp/ρ)^0.75，ω=2πn/60 [rad/s]
+    var omega = 2.0 * Math.PI * n / 60.0;
+    var ns = (dp_t > _EPS && rho > _EPS) ? omega * Math.sqrt(Q) / Math.pow(dp_t / rho, 0.75) : 0.0;
 
     perf.total_pressure = finNum(dp_t);
     perf.static_pressure = finNum(dp_s);

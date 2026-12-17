@@ -1,18 +1,21 @@
 """一维离心风扇气动性能模型。
 
-采用透平机械欧拉方程（Euler）计算理论全压升，并用滑移系数与经验水力
-效率（高斯型设计点模型 + 入射损失）折算实际全压升、静压与轴功率。
+采用透平机械欧拉方程（Euler）计算理论全压升，并乘以平缓的水力效率折算实际
+全压、静压与轴功率：
+- 全压     dp_t = dp_t_th * eta_hyd（eta_hyd = eta_max·f_Z，平缓而非钟形）
+- 静压     dp_s = dp_t - 0.5·rho·c_out^2（c_out 为绝对出口速度，含切向分量 cu2）
+- 全压效率 eta = eta_max·f_Z·(Q/Qd)·exp(1-Q/Qd)，设计流量处达峰
+- 比转速   无量纲 Omega_s = omega·sqrt(Q)/(dp_t/rho)^0.75，omega = 2πn/60 [rad/s]
 仅依赖 numpy 与标准库；单位约定见 ``fan.core``（全部 SI）。
 
 模型概览
 --------
-1. 周速         u = pi * D * n / 60
-2. 子午速度     c_m = Q / (pi * D * b)
-3. 理论出口切向速度（无滑移） c_u2_inf = u2 - c_m2 / tan(beta2)
+1. 周速         u = pi*D*n/60
+2. 子午速度     c_m = Q/(pi*D*b)
+3. 理论出口切向速度（无滑移） c_u2_inf = u2 - c_m2/tan(beta2)
 4. 滑移系数     sigma（Wiesner，异常时回退 Stodola）
-5. 理论全压升   dp_t_th = rho * (u2 * c_u2 - u1 * c_u1)，入口无预旋 c_u1 = 0
-6. 水力效率     eta_h = eta_max * exp(-((phi - phi_d)/w)^2) * f_Z * eta_inc
-7. 实际全压/静压/轴功率/效率/比转速。
+5. 理论全压升   dp_t_th = rho*(u2*c_u2 - u1*c_u1)，入口无预旋 c_u1 = 0
+6. 实际全压/静压/轴功率/效率/比转速（含关阀回流功耗）。
 """
 from __future__ import annotations
 
@@ -28,10 +31,6 @@ from .core import FanSpec, OperatingPoint, PerformanceResult, deg2rad
 # ---------------------------------------------------------------------------
 _ETA_MAX_LO = 0.60      # 向后弯叶片峰值水力效率下界
 _ETA_MAX_HI = 0.72      # 峰值水力效率上界
-_PHI_D_LO = 0.15        # 设计流量系数下界（对应较小出口角）
-_PHI_D_HI = 0.30        # 设计流量系数上界（对应接近径向出口）
-_W = 0.16               # 效率曲线特征宽度 w
-_K_INC = 0.35           # 入射损失强度系数
 _EPS = 1e-12
 
 
@@ -50,16 +49,6 @@ def _fin(x: float) -> float:
         return 0.0
     x = float(x)
     return x if math.isfinite(x) else 0.0
-
-
-def _design_phi(beta2_deg: float) -> float:
-    """按出口角几何估算设计流量系数 phi_d。
-
-    出口角越大越接近径向，设计流量系数越高：beta2 ∈ [40°, 90°] 线性映射到
-    [0.15, 0.30]，超出范围 clamp。
-    """
-    phi = _PHI_D_LO + (_PHI_D_HI - _PHI_D_LO) * (beta2_deg - 40.0) / 50.0
-    return _clamp(phi, _PHI_D_LO, _PHI_D_HI)
 
 
 def _eta_max(beta2_deg: float) -> float:
@@ -178,11 +167,20 @@ def predict(fan: FanSpec, op: OperatingPoint,
         eta_h = 0.0
     eta_h = _clamp(eta_h, 0.0, eta_max * fz)
 
-    p_hyd = dp_t * Q
-    p_shaft = p_hyd / eta_h if eta_h > _EPS else 0.0
+    # 9) 前弯叶片（β2>90°）高流量回流/失速损失，使静压峰值更接近设计点。
+    if beta2 > 90.0 and ratio > 1.0:
+        extra = 0.25 * rho * u2 * u2 * (ratio - 1.0) ** 2
+        dp_s = max(dp_s - extra, 0.0)
 
+    # 10) 轴功率 = 有效功率/效率 + 关阀回流功耗（Q=0 时约 35% 设计轴功率，随流量线性衰减）。
+    p_hyd = dp_t * Q
+    p_shaft_leak = 0.35 * (dp_t_th * Q_ref) * max(1.0 - min(ratio, 1.0), 0.0)
+    p_shaft = (p_hyd / eta_h if eta_h > _EPS else 0.0) + p_shaft_leak
+
+    # 11) 无量纲比转速 Ωs = ω·√Q/(Δp/ρ)^0.75，ω = 2πn/60 [rad/s]。
     if dp_t > _EPS and rho > _EPS:
-        ns = n * math.sqrt(Q) / ((dp_t / rho) ** 0.75)
+        omega = 2.0 * math.pi * n / 60.0
+        ns = omega * math.sqrt(Q) / ((dp_t / rho) ** 0.75)
     else:
         ns = 0.0
 

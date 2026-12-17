@@ -74,6 +74,13 @@ def _log_spiral_camber(r1: float, r2: float, b1: float, b2: float, n: int):
     """
     beta_m = 0.5 * (b1 + b2)
     tanm = math.tan(beta_m)
+    if abs(tanm) < 1e-6:
+        # β_m ≈ 0 或 π：对数螺旋退化为径向直线（避免除零/数值发散）
+        r = np.linspace(r1, r2, n)
+        pts = np.column_stack([r, np.zeros(n)])
+        tangent = np.column_stack([np.zeros(n), np.ones(n)])
+        beta_deg = np.full(n, float(np.rad2deg(beta_m)))
+        return pts, beta_deg, tangent
     theta2 = math.log(r2 / r1) / tanm
     theta = np.linspace(0.0, theta2, n)
     r = r1 * np.exp(theta * tanm)
