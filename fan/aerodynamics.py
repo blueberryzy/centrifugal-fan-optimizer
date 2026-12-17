@@ -31,6 +31,7 @@ from .core import FanSpec, OperatingPoint, PerformanceResult, deg2rad
 # ---------------------------------------------------------------------------
 _ETA_MAX_LO = 0.60      # 向后弯叶片峰值水力效率下界
 _ETA_MAX_HI = 0.72      # 峰值水力效率上界
+_VOLUTE_RECOVERY = 0.60 # 蜗壳/扩散器把出口动压恢复为静压的比例（典型 0.5~0.7）
 _EPS = 1e-12
 
 
@@ -151,10 +152,10 @@ def predict(fan: FanSpec, op: OperatingPoint,
     if dp_t < 0.0:
         dp_t = 0.0
 
-    # 7) 静压 = 全压 − 出口动压（用绝对出口速度，含切向分量 cu2）。
+    # 7) 静压 = 全压 − (1-蜗壳恢复率)·出口动压（用绝对出口速度，含切向分量 cu2）。
     c_out = math.sqrt(c_m2 * c_m2 + cu2 * cu2)
     dp_dyn = 0.5 * rho * c_out * c_out
-    dp_s = dp_t - dp_dyn
+    dp_s = dp_t - (1.0 - _VOLUTE_RECOVERY) * dp_dyn
     if dp_s < 0.0:
         dp_s = 0.0
 

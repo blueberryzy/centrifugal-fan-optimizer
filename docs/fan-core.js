@@ -982,6 +982,7 @@
    * ========================================================================== */
   var _ETA_MAX_LO = 0.60;
   var _ETA_MAX_HI = 0.72;
+  var _VOLUTE_RECOVERY = 0.60;
   var _PHI_D_LO = 0.15;
   var _PHI_D_HI = 0.30;
   var _W = 0.16;
@@ -1056,10 +1057,10 @@
     var dp_t = dp_t_th * eta_hyd;
     if (dp_t < 0.0) dp_t = 0.0;
 
-    // 静压 = 全压 − 出口动压（绝对速度，含切向分量 cu2）
+    // 静压 = 全压 − (1-蜗壳恢复率)·出口动压（绝对速度，含切向分量 cu2）
     var c_out = Math.sqrt(c_m2 * c_m2 + cu2 * cu2);
     var dp_dyn = 0.5 * rho * c_out * c_out;
-    var dp_s = dp_t - dp_dyn;
+    var dp_s = dp_t - (1.0 - _VOLUTE_RECOVERY) * dp_dyn;
     if (dp_s < 0.0) dp_s = 0.0;
 
     // 全压效率：在设计流量处达峰 eta_max·f_Z

@@ -45,7 +45,7 @@ check("predictAcoustics.bpf_hz", ac.bpf_hz, 550.0, 1.0);
 // ---------- (3) deliveredCapacity ----------
 // op 默认 max_sound_level=65（与新全压匹配）
 const [qStar, metrics, feasible] = fc.deliveredCapacity(fan, op);
-check("deliveredCapacity.Q*", qStar, 0.0378, 2.0);
+check("deliveredCapacity.Q*", qStar, 0.1226, 2.0);
 if (feasible && metrics) {
   passed++;
   console.log(`PASS deliveredCapacity.feasible: true (eff=${metrics.efficiency.toFixed(4)}, Lp=${metrics.sound_pressure_level_1m.toFixed(2)} dBA)`);
