@@ -72,15 +72,9 @@
     <h1>⚙️ 输入参数</h1>
 
     <div class="group">
-      <p class="gtitle">叶型几何参数</p>
-      <div class="field"><label>外径 D2 (mm)</label><input type="number" id="d2" value="120" step="1" min="1"></div>
-      <div class="field"><label>内径 D1 (mm)</label><input type="number" id="d1" value="60" step="1" min="1"></div>
-      <div class="field"><label>叶宽 b (mm)</label><input type="number" id="b" value="25" step="0.5" min="0.1"></div>
-      <div class="field"><label>叶片数 Z</label><input type="number" id="z" value="11" step="1" min="3" max="99"></div>
+      <p class="gtitle">叶型几何参数（型线）</p>
       <div class="field"><label>进口安装角 β1 (°)</label><input type="number" id="beta1" value="30" step="1"></div>
       <div class="field"><label>出口安装角 β2 (°)</label><input type="number" id="beta2" value="62" step="1"></div>
-      <div class="field"><label>叶片厚度 t (mm)</label><input type="number" id="thickness" value="1.2" step="0.1" min="0.01"></div>
-      <div class="field"><label>蜗壳舌部间隙 δ (mm)</label><input type="number" id="gap" value="6" step="0.5" min="0.1"></div>
       <div class="field"><label>叶型类型</label>
         <select id="curveType">
           <option value="arc">单圆弧</option>
@@ -111,6 +105,12 @@
 
     <div class="group">
       <p class="gtitle">优化设置</p>
+      <div class="field"><label>寻优模式</label>
+        <select id="optMode">
+          <option value="max_flow">最大风量设计</option>
+          <option value="fixed_point">固定工作点设计</option>
+        </select>
+      </div>
       <div class="checkbox"><input type="checkbox" id="objFlow" checked> 风量最大化</div>
       <div class="checkbox"><input type="checkbox" id="objEff" checked> 效率最大化</div>
       <div class="checkbox"><input type="checkbox" id="objNoise"> 噪音最小化</div>
@@ -122,7 +122,17 @@
       <div class="field"><label>代数</label><input type="number" id="generations" value="40" step="5" min="1" max="1000"></div>
       <div class="checkbox"><input type="checkbox" id="useRbf" checked> 使用 RBF 代理模型</div>
       <div class="field"><label>随机种子</label><input type="number" id="seed" value="42" step="1" min="0"></div>
-      <p class="hint">优化即：同转速、同噪音预算下最大化可送达风量（含静压/效率约束）。</p>
+      <p class="hint">优化即：同转速、同噪音预算下最大化可送达风量（含静压/效率约束）；固定工作点模式在给定流量下寻优效率/噪音。</p>
+    </div>
+
+    <div class="group">
+      <p class="gtitle">叶轮参数（尺寸约束）</p>
+      <div class="field"><label>外径 D2 (mm)</label><input type="number" id="d2" value="120" step="1" min="1"></div>
+      <div class="field"><label>内径 D1 (mm)</label><input type="number" id="d1" value="60" step="1" min="1"></div>
+      <div class="field"><label>叶宽 b (mm)</label><input type="number" id="b" value="25" step="0.5" min="0.1"></div>
+      <div class="field"><label>叶片厚度 t (mm)</label><input type="number" id="thickness" value="1.2" step="0.1" min="0.01"></div>
+      <div class="field"><label>叶片数 Z</label><input type="number" id="z" value="11" step="1" min="3" max="99"></div>
+      <div class="field"><label>蜗壳舌部间隙 δ (mm)</label><input type="number" id="gap" value="6" step="0.5" min="0.1"></div>
     </div>
   </aside>
 
@@ -366,7 +376,7 @@
     return null;
   }
 
-  function makeEvalFn(baseFan, op, problem) {
+  function makeEvalFn(baseFan, op, problem, mode) {
     var variables = problem.variables, nObj = problem.objectives.length;
     var constraints = [];
     for (var i = 0; i < problem.constraints.length; i++) {
@@ -381,28 +391,38 @@
       var x = F.decodeVector(xNorm, variables);
       var fan = F.fanFromVector(x, variables, baseFan);
       if (F.validateFan(fan).length > 0) return [new Array(nObj).fill(0), 10.0];
-      var dc = F.deliveredCapacity(fan, op);
-      if (dc[1] == null || !dc[2]) return [new Array(nObj).fill(0), 10.0];
-      var metrics = dc[1];
+      var metrics, feasible;
+      if (mode === "fixed_point") {
+        metrics = F.evaluateWithMetrics(fan, op);
+        feasible = metrics.static_pressure + 1e-6 >= op.design_pressure;
+        if (op.max_sound_level != null && metrics.sound_pressure_level_1m > op.max_sound_level) feasible = false;
+        if (op.min_efficiency != null && metrics.efficiency < op.min_efficiency) feasible = false;
+      } else {
+        var dc = F.deliveredCapacity(fan, op);
+        metrics = dc[1]; feasible = dc[2];
+      }
+      if (metrics == null || !feasible) return [new Array(nObj).fill(0), 10.0];
       var objectives = problem.objectives.map(function (o) { return F.objectiveSens(o, metrics[o.key] != null ? metrics[o.key] : 0); });
       return [objectives, F.violation(metrics, constraints)[0]];
     };
   }
 
-  function rebuildSolutions(baseFan, op, result) {
+  function rebuildSolutions(baseFan, op, result, mode) {
     var variables = result.problem.variables;
     var sols = [];
     for (var i = 0; i < result.pareto_indices.length; i++) {
       var idx = result.pareto_indices[i];
       var fan = F.fanFromVector(result.population_x[idx], variables, baseFan);
-      var dc = F.deliveredCapacity(fan, op);
-      if (dc[1]) sols.push({ fan: fan, metrics: dc[1] });
+      var metrics = null;
+      if (mode === "fixed_point") metrics = F.evaluateWithMetrics(fan, op);
+      else { var dc = F.deliveredCapacity(fan, op); metrics = dc[1]; }
+      if (metrics) sols.push({ fan: fan, metrics: metrics });
     }
     return sols;
   }
 
-  function renderOptResult(baseFan, op, problem, result) {
-    var sols = rebuildSolutions(baseFan, op, result);
+  function renderOptResult(baseFan, op, problem, result, mode) {
+    var sols = rebuildSolutions(baseFan, op, result, mode);
 
     // Pareto 前沿（前两个目标）
     var ph = "";
@@ -463,7 +483,8 @@
     document.getElementById("optBlades").innerHTML = "";
 
     var baseFan = inp.fan, op = inp.op;
-    var evalFn = makeEvalFn(baseFan, op, problem);
+    var mode = document.getElementById("optMode").value;
+    var evalFn = makeEvalFn(baseFan, op, problem, mode);
     var opt = new F.NSGA2(problem, inp.popSize, inp.seed);
     var state = opt.initState(evalFn);
     var total = inp.generations;
@@ -476,7 +497,7 @@
         var result = opt.finalize(state);
         document.getElementById("optProgress").value = 1;
         document.getElementById("optStatus").innerHTML = "<span class='ok'>优化完成：Pareto 前沿 " + result.pareto_indices.length + " 个解</span>";
-        renderOptResult(baseFan, op, problem, result);
+        renderOptResult(baseFan, op, problem, result, mode);
         document.getElementById("btnRun").disabled = false;
         document.getElementById("btnStop").disabled = true;
         optRun = null;
@@ -495,7 +516,7 @@
   });
 
   // 输入变化时实时刷新预览与性能
-  ["d2", "d1", "b", "z", "beta1", "beta2", "thickness", "gap", "curveType", "twist", "flow", "flowUnit", "pressure", "rpm", "rho", "showVolute"].forEach(function (id) {
+  ["d2", "d1", "b", "z", "beta1", "beta2", "thickness", "gap", "curveType", "twist", "flow", "flowUnit", "pressure", "rpm", "rho", "showVolute", "optMode"].forEach(function (id) {
     document.getElementById(id).addEventListener("input", function () { renderBlade(); renderPerf(); });
   });
 

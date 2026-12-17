@@ -1677,6 +1677,7 @@
     var seed = options.seed == null ? 0 : options.seed;
     var verbose = !!options.verbose;
     var progressCb = options.progress_cb || null;
+    var mode = options.mode || "max_flow";
 
     var variables = problem.variables;
     var nObj = problem.objectives.length;
@@ -1701,10 +1702,18 @@
       var x = decodeVector(xNorm, variables);
       var fan = fanFromVector(x, variables, baseFan);
       if (validateFan(fan).length > 0) return [new Array(nObj).fill(0), 10.0];
-      var dc;
-      try { dc = deliveredCapacity(fan, op); }
-      catch (e) { return [new Array(nObj).fill(0), Infinity]; }
-      var metrics = dc[1], feasible = dc[2];
+      var metrics, feasible;
+      try {
+        if (mode === "fixed_point") {
+          metrics = evaluateWithMetrics(fan, op);
+          feasible = metrics.static_pressure + 1e-6 >= op.design_pressure;
+          if (op.max_sound_level != null && metrics.sound_pressure_level_1m > op.max_sound_level) feasible = false;
+          if (op.min_efficiency != null && metrics.efficiency < op.min_efficiency) feasible = false;
+        } else {
+          var dc = deliveredCapacity(fan, op);
+          metrics = dc[1]; feasible = dc[2];
+        }
+      } catch (e) { return [new Array(nObj).fill(0), Infinity]; }
       if (metrics == null || !feasible) return [new Array(nObj).fill(0), 10.0];
       var objectives = problem.objectives.map(function (o) {
         return objectiveSens(o, metrics[o.key] != null ? metrics[o.key] : 0.0);
